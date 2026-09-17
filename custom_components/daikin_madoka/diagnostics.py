@@ -139,6 +139,9 @@ async def async_get_config_entry_diagnostics(
             "pairing_backoff": coordinator.pairing_backoff,
             "backoff_reason": coordinator.backoff_reason,
             "skipped_polls": coordinator.skipped_polls,
+            # Links lost to another thermostat connecting through the same
+            # proxy, after which the next reconnect was steered elsewhere.
+            "contended_drops": coordinator.contended_drops,
         }
 
     labels = _device_labels(entry)

@@ -265,3 +265,26 @@ RSSI_DISCOVERY_FLOOR = -90
 VALIDATE_TIMEOUT = PAIRING_CONNECT_TIMEOUT
 # Hard ceiling on one full-feature poll (queries retry individually).
 POLL_TIMEOUT = 45
+
+# Two thermostats sharing one ESPHome proxy knock each other off. Measured on
+# an ESP32-S3 proxy on 2026-09-17: a BRC1H connecting while another BRC1H link
+# was up killed a link 6.2-8.2 s later - the new one or the old one, sometimes
+# both - with HCI reason 0x08 (supervision timeout, the 8 s ESPHome imposes on
+# every proxied link). 55 of 60 such arrivals over 24 h; 0 of 2 when a
+# thermostat had the proxy to itself; the scan window was tested and changed
+# nothing. Home Assistant's routing then repeated the collision every poll:
+# habluetooth keeps only the ADDRESS of the BLEDevice we offer and re-picks the
+# proxy by score, so both thermostats went back to the same strongest proxy.
+#
+# A link lost within this many seconds of a Madoka connect on the same proxy
+# (ours, or a sibling's) is taken as that collision. Wide enough for the
+# measured 6-8 s plus callback latency, short enough to exclude the mid-session
+# losses, which are a different family and must not steer anything.
+CONTENDED_DROP_WINDOW_S = 15.0
+# Failures recorded against the proxy for this address after a collision. HA
+# scores a path as RSSI - 0.51 x rssi_diff x failures (habluetooth 6.26,
+# BaseHaScanner._score_connection_paths), so two failures cost 1.02 x the RSSI
+# lead over the runner-up: the shared proxy drops behind it whatever the gap,
+# and HA picks the runner-up by itself at the next poll. Cleared by habluetooth
+# on the next successful connect through that proxy, or when it restarts.
+CONTENDED_PATH_PENALTY = 2

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Two thermostats on one proxy no longer knock each other off every poll
+
+(entry rewritten below once the penalty lifts itself)
+
 ## v3.13.6 - September 2026
 
 ### The last hour marker no longer prints over the newest reading

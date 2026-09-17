@@ -36,6 +36,8 @@ from .const import (
     CONF_PAIRING_STATE,
     CONF_PREFERRED_SOURCE,
     CONNECT_TIMEOUT,
+    CONTENDED_DROP_WINDOW_S,
+    CONTENDED_PATH_PENALTY,
     DEVICE_INFO_MAX_ATTEMPTS,
     DOMAIN,
     ENERGY_CONSUMPTION_COMMAND,
@@ -91,6 +93,16 @@ DOCS_URL = "https://github.com/dasimon135/daikin_madoka#requirements"
 # perfectly valid bonds past its timeout.
 CONNECT_LOCK_KEY = f"{DOMAIN}_connect_lock"
 PAIRING_STATE_KEY = f"{DOMAIN}_pairing_state"
+# Every live coordinator, so one can tell whether a sibling shares its proxy.
+# Entries are per thermostat, so runtime_data cannot answer that question.
+COORDINATORS_KEY = f"{DOMAIN}_coordinators"
+
+# The connection-failure counter habluetooth scores paths with is private, and
+# in its compiled build only the dict itself is reachable from Python (the
+# _add_connect_failure method is cdef, not cpdef). Warned about once per
+# process if it goes away: the steering then silently reverts to today's
+# behaviour, which must be visible in the log rather than in a traceback.
+_steering_unavailable_warned = False
 
 
 class MadokaEnergyStatus(FeatureStatus):
@@ -634,6 +646,123 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
             # Same reason: a window whose TTL timer died with the previous
             # coordinator would otherwise stay open forever.
             self._async_arm_pairing_window_timer()
+        # monotonic() when the current link came up, None while disconnected.
+        # Compared against the siblings' stamps when a link is lost, to tell
+        # a proxy collision from any other kind of drop.
+        self._connected_at: float | None = None
+        # Collisions this coordinator steered away from, for diagnostics.
+        self._contended_drops = 0
+        # The library owns the disconnect callback and clears connected_source
+        # inside it, so the only place the lost path can still be read is a
+        # wrapper that runs first. pymadoka binds `self.on_disconnect` at each
+        # connect, so an instance attribute takes precedence over the method.
+        self._library_on_disconnect = controller.connection.on_disconnect
+        controller.connection.on_disconnect = self._on_link_lost
+        hass.data.setdefault(COORDINATORS_KEY, set()).add(self)
+
+    def _on_link_lost(self, client: Any) -> None:
+        """Note a proxy collision, then hand over to the library's handler.
+
+        Read what the library is about to erase (the path that served us and
+        whether the drop is one we initiated), let it do its bookkeeping, and
+        only then decide. Nothing raised here may reach the library: the
+        callback runs on bleak's disconnect path, where an exception would be
+        an unhandled error in a task nobody awaits.
+        """
+        conn = self.controller.connection
+        # A failed candidate's late callback: not our link, not our business.
+        # The library ignores it too, for the same reason.
+        stale = client is not conn.client
+        source = None if stale else conn.connected_source
+        closing = bool(getattr(conn, "_closing", False))
+        self._library_on_disconnect(client)
+        if stale or closing or not source:
+            return
+        self._connected_at, connected_at = None, self._connected_at
+        try:
+            self._async_note_link_lost(source, connected_at)
+        except Exception:
+            _LOGGER.debug(
+                "%s: could not assess the lost link via %s",
+                self.address,
+                source,
+                exc_info=True,
+            )
+
+    @callback
+    def _async_note_link_lost(self, source: str, connected_at: float | None) -> None:
+        """Steer the next reconnect away from a proxy we just collided on."""
+        if not self.hass.is_running:
+            return
+        now = monotonic()
+        siblings: set[MadokaCoordinator] = self.hass.data.get(COORDINATORS_KEY) or set()
+        sharing = [
+            other
+            for other in siblings
+            if other is not self
+            and other.controller.connection.connected_source == source
+            and other.controller.connection.connection_status
+            is ConnectionStatus.CONNECTED
+        ]
+        if not sharing:
+            return
+        stamps = [connected_at] + [other._connected_at for other in sharing]
+        recent = [now - stamp for stamp in stamps if stamp is not None]
+        if not recent or min(recent) > CONTENDED_DROP_WINDOW_S:
+            # Both links had been up for a while: a mid-session loss, which is
+            # a different story and must not move anything.
+            return
+        self._async_steer_away_from(source, min(recent))
+
+    @callback
+    def _async_steer_away_from(self, source: str, seconds_after_connect: float) -> None:
+        """Charge CONTENDED_PATH_PENALTY failures to `source` for this address.
+
+        Only when another proxy this device is bonded to can see it right now:
+        a single-proxy install has nowhere else to go, and a proxy without a
+        bond must never become the attractive one - reaching it starts a real
+        pairing that no unattended poll can complete.
+        """
+        entry = self.config_entry
+        if entry is None or CONF_MAC not in entry.data:
+            return
+        alternatives = {
+            bonded
+            for bonded in entry.data.get(CONF_BONDED_SOURCES, [])
+            if bonded != source
+        }
+        if not alternatives:
+            return
+        seen_via = {
+            sd.ble_device.details.get("source")
+            for sd in bluetooth.async_scanner_devices_by_address(
+                self.hass, self.address, connectable=True
+            )
+            if isinstance(getattr(sd.ble_device, "details", None), dict)
+        }
+        if not (alternatives & seen_via):
+            return
+        scanner = bluetooth.async_scanner_by_source(self.hass, source)
+        failures = getattr(scanner, "_connect_failures", None)
+        if not isinstance(failures, dict):
+            global _steering_unavailable_warned
+            if not _steering_unavailable_warned:
+                _steering_unavailable_warned = True
+                _LOGGER.warning(
+                    "habluetooth no longer exposes the per-proxy failure counter; "
+                    "thermostats that knock each other off a shared proxy will "
+                    "keep going back to it"
+                )
+            return
+        failures[self.address] = failures.get(self.address, 0) + CONTENDED_PATH_PENALTY
+        self._contended_drops += 1
+        _LOGGER.info(
+            "%s: link via %s lost %.1fs after another thermostat connected "
+            "through it; steering the next reconnect to another bonded proxy",
+            self.address,
+            self._proxy_names([source]),
+            seconds_after_connect,
+        )
 
     async def _async_update_data(self) -> dict:
         """Poll the device, persisting whatever the attempt established."""
@@ -929,6 +1058,7 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         # A connect that authenticates but whose controller.update() then fails
         # used to record nothing at all, and on_disconnect clears
         # connected_source, so the evidence was simply lost.
+        self._connected_at = monotonic()
         self._async_record_bonded_source()
 
     async def async_boost(self) -> None:
@@ -1831,6 +1961,9 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         # TTL callback must never outlive the coordinator it points at.
         self._async_cancel_pairing_window_timer()
         self._clear_issues()
+        # An unloaded coordinator must not count as a sibling sharing a proxy.
+        (self.hass.data.get(COORDINATORS_KEY) or set()).discard(self)
+        self.controller.connection.on_disconnect = self._library_on_disconnect
 
     @property
     def fail_count(self) -> int:
@@ -1888,6 +2021,11 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
     def skipped_polls(self) -> int:
         """Consecutive polls that never reached the device (lock contention)."""
         return self._pairing.skipped_polls
+
+    @property
+    def contended_drops(self) -> int:
+        """Links lost to a sibling connecting through the same proxy, and steered."""
+        return self._contended_drops
 
     @property
     def address(self) -> str:
