@@ -285,6 +285,13 @@ CONTENDED_DROP_WINDOW_S = 15.0
 # scores a path as RSSI - 0.51 x rssi_diff x failures (habluetooth 6.26,
 # BaseHaScanner._score_connection_paths), so two failures cost 1.02 x the RSSI
 # lead over the runner-up: the shared proxy drops behind it whatever the gap,
-# and HA picks the runner-up by itself at the next poll. Cleared by habluetooth
-# on the next successful connect through that proxy, or when it restarts.
+# and HA picks the runner-up by itself at the next poll.
 CONTENDED_PATH_PENALTY = 2
+# How long the penalty stays before the integration takes it back. habluetooth
+# never decays its failure counter: it clears it only after a successful connect
+# THROUGH that proxy, which the penalty itself stops HA from trying. Left alone,
+# a steered thermostat stayed exiled on a weaker proxy for good (2026-09-18:
+# Parents cycled between a proxy with poor RSSI, dropping every ~15 min, and one
+# holding a dead bond). Thirty minutes caps that exile, and still turns a
+# collision every 120 s poll into at most one per half hour.
+CONTENDED_PENALTY_TTL_S = 30 * 60

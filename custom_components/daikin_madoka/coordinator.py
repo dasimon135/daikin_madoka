@@ -38,6 +38,7 @@ from .const import (
     CONNECT_TIMEOUT,
     CONTENDED_DROP_WINDOW_S,
     CONTENDED_PATH_PENALTY,
+    CONTENDED_PENALTY_TTL_S,
     DEVICE_INFO_MAX_ATTEMPTS,
     DOMAIN,
     ENERGY_CONSUMPTION_COMMAND,
@@ -652,6 +653,9 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         self._connected_at: float | None = None
         # Collisions this coordinator steered away from, for diagnostics.
         self._contended_drops = 0
+        # Penalties we charged and still owe back: proxy -> (failures added,
+        # monotonic() of the last collision there).
+        self._steered: dict[str, tuple[int, float]] = {}
         # The library owns the disconnect callback and clears connected_source
         # inside it, so the only place the lost path can still be read is a
         # wrapper that runs first. pymadoka binds `self.on_disconnect` at each
@@ -726,10 +730,14 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         entry = self.config_entry
         if entry is None or CONF_MAC not in entry.data:
             return
+        # A bonded proxy already under suspicion is no refuge: its bond may be
+        # dead, and every attempt through a dead bond puts a pairing prompt on
+        # the thermostat screen.
+        suspect = self._pairing.timeout_sources.keys() | self._pairing.auth_failures.keys()
         alternatives = {
             bonded
             for bonded in entry.data.get(CONF_BONDED_SOURCES, [])
-            if bonded != source
+            if bonded != source and bonded not in suspect
         }
         if not alternatives:
             return
@@ -755,6 +763,8 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
                 )
             return
         failures[self.address] = failures.get(self.address, 0) + CONTENDED_PATH_PENALTY
+        charged, _ = self._steered.get(source, (0, 0.0))
+        self._steered[source] = (charged + CONTENDED_PATH_PENALTY, monotonic())
         self._contended_drops += 1
         _LOGGER.info(
             "%s: link via %s lost %.1fs after another thermostat connected "
@@ -764,8 +774,36 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
             seconds_after_connect,
         )
 
+    @callback
+    def _async_lift_expired_steering(self, *, everything: bool = False) -> None:
+        """Take back the penalties we charged once CONTENDED_PENALTY_TTL_S is up.
+
+        Only what we added is removed. A counter now below that amount was
+        reset by habluetooth after a success through the proxy, so whatever it
+        holds is habluetooth's own count and is left alone.
+        """
+        if not self._steered:
+            return
+        now = monotonic()
+        for source, (charged, since) in list(self._steered.items()):
+            if not everything and now - since < CONTENDED_PENALTY_TTL_S:
+                continue
+            del self._steered[source]
+            scanner = bluetooth.async_scanner_by_source(self.hass, source)
+            failures = getattr(scanner, "_connect_failures", None)
+            if not isinstance(failures, dict):
+                continue
+            current = failures.get(self.address, 0)
+            if current < charged:
+                continue
+            if current == charged:
+                failures.pop(self.address, None)
+            else:
+                failures[self.address] = current - charged
+
     async def _async_update_data(self) -> dict:
         """Poll the device, persisting whatever the attempt established."""
+        self._async_lift_expired_steering()
         if self._pairing.backoff:
             # Re-arm before anything else can lose it. update_interval is public
             # and gets rewritten from outside — notably by the entry update
@@ -1961,8 +1999,10 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         # TTL callback must never outlive the coordinator it points at.
         self._async_cancel_pairing_window_timer()
         self._clear_issues()
-        # An unloaded coordinator must not count as a sibling sharing a proxy.
+        # An unloaded coordinator must not count as a sibling sharing a proxy,
+        # nor leave a penalty behind that nobody will ever take back.
         (self.hass.data.get(COORDINATORS_KEY) or set()).discard(self)
+        self._async_lift_expired_steering(everything=True)
         self.controller.connection.on_disconnect = self._library_on_disconnect
 
     @property

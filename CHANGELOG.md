@@ -4,7 +4,39 @@
 
 ### Two thermostats on one proxy no longer knock each other off every poll
 
-(entry rewritten below once the penalty lifts itself)
+Measured on the maintainer's own installation on 2026-09-17, on an ESP32-S3
+Bluetooth proxy already carrying one BRC1H link: a second BRC1H connecting
+through it made a link die 6 to 8 seconds later (the new one, the old one, or
+both) with HCI reason 0x08, the 8-second supervision timeout ESPHome imposes on
+every proxied link. That happened on 55 of 60 such arrivals over 24 hours, and
+never when a thermostat had the proxy to itself. Changing the scan window made
+no difference. The entities never showed it: every poll reconnected first, so
+the connection-state sensor stayed `connected` throughout.
+
+One drop became an hours-long episode because of Home Assistant's routing. It
+picks the proxy for every reconnect by score, signal strength first, so both
+thermostats went back to the same strongest proxy at the next poll and collided
+again, every 120 seconds.
+
+When a link is now lost within 15 seconds of a Madoka connect on the same
+proxy, the integration charges two connection failures against that proxy for
+that thermostat. That outweighs any signal lead, so Home Assistant sends the
+next reconnect through another proxy by itself. Thirty minutes later the
+integration takes those failures back, since Home Assistant never lets them
+expire on its own, and the thermostat is free to return to its best proxy.
+
+This only happens when another proxy the thermostat is already paired with
+currently hears it, and that proxy has no pairing failure against it: a proxy
+whose bond may be dead is never a place to send it. A single-proxy installation
+is left exactly as it was, since there is nowhere else to go. A disconnect the
+integration asked for (the Reconnect button, an unload) is never counted.
+Unloading the integration takes back every failure it charged. The counter is a
+habluetooth internal; if a future version stops exposing it, the integration
+warns once and falls back to the previous behaviour. Diagnostics gain a
+`contended_drops` counter per device.
+
+The steering was validated live on the maintainer's proxies on 2026-09-17. The
+thirty-minute release was added afterwards and is covered by tests only.
 
 ## v3.13.6 - September 2026
 

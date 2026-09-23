@@ -40,6 +40,7 @@ from custom_components.daikin_madoka.const import (
     CONF_MAC,
     CONTENDED_DROP_WINDOW_S,
     CONTENDED_PATH_PENALTY,
+    CONTENDED_PENALTY_TTL_S,
     DOMAIN,
 )
 from custom_components.daikin_madoka.coordinator import MadokaCoordinator
@@ -318,6 +319,143 @@ async def test_a_scanner_without_the_counter_warns_once_and_does_nothing(
     assert caplog.text.count("no longer exposes") == 1
     # The library's handler ran both times regardless.
     assert victim._library_on_disconnect.call_count == 2
+
+
+async def test_a_suspect_alternative_does_not_count(hass: HomeAssistant) -> None:
+    """A bonded proxy already carrying a pairing-timeout streak is no refuge.
+
+    Measured 2026-09-18: steering Parents off the shared proxy made HA route it
+    through atom-s3-parents, whose bond was dead, and every attempt there put a
+    pairing prompt on the thermostat screen.
+    """
+    victim = _coordinator(hass, MAC_A, PROXY_SHARED, [PROXY_SHARED, PROXY_OTHER])
+    newcomer = _coordinator(hass, MAC_B, PROXY_SHARED, [PROXY_SHARED])
+    victim._connected_at = 1000.0
+    newcomer._connected_at = 2000.0
+    victim._pairing.timeout_sources[PROXY_OTHER] = 1
+    scanner = _scanner()
+
+    by_source, seen = _patched_bluetooth(scanner, [PROXY_SHARED, PROXY_OTHER])
+    with by_source, seen, patch(f"{COORDINATOR}.monotonic", return_value=2007.0):
+        _drop(victim)
+
+    assert scanner._connect_failures == {}
+
+
+# --------------------------------------------------------------------------
+# The penalty is ours to lift: habluetooth never decays it
+# --------------------------------------------------------------------------
+
+
+def _steered(hass: HomeAssistant, scanner, at: float = 2007.0) -> MadokaCoordinator:
+    """A victim that has just been steered off PROXY_SHARED at `at`."""
+    victim = _coordinator(hass, MAC_A, PROXY_SHARED, [PROXY_SHARED, PROXY_OTHER])
+    newcomer = _coordinator(hass, MAC_B, PROXY_SHARED, [PROXY_SHARED])
+    victim._connected_at = at - 7.0
+    newcomer._connected_at = at - 1.0
+    by_source, seen = _patched_bluetooth(scanner, [PROXY_SHARED, PROXY_OTHER])
+    with by_source, seen, patch(f"{COORDINATOR}.monotonic", return_value=at):
+        _drop(victim)
+    return victim
+
+
+def _lift(victim: MadokaCoordinator, scanner, at: float) -> None:
+    with patch(f"{BLUETOOTH}.async_scanner_by_source", return_value=scanner), patch(
+        f"{COORDINATOR}.monotonic", return_value=at
+    ):
+        victim._async_lift_expired_steering()
+
+
+async def test_the_penalty_holds_until_its_ttl(hass: HomeAssistant) -> None:
+    scanner = _scanner()
+    victim = _steered(hass, scanner)
+
+    _lift(victim, scanner, 2007.0 + CONTENDED_PENALTY_TTL_S - 1)
+
+    assert scanner._connect_failures == {MAC_A: CONTENDED_PATH_PENALTY}
+
+
+async def test_the_penalty_is_lifted_after_its_ttl(hass: HomeAssistant) -> None:
+    """habluetooth clears it only on a success THROUGH that proxy, which it no
+    longer tries - so without this the thermostat is exiled for good."""
+    scanner = _scanner()
+    victim = _steered(hass, scanner)
+
+    _lift(victim, scanner, 2007.0 + CONTENDED_PENALTY_TTL_S)
+
+    assert scanner._connect_failures == {}
+
+
+async def test_lifting_keeps_the_failures_habluetooth_counted_itself(
+    hass: HomeAssistant,
+) -> None:
+    scanner = _scanner()
+    scanner._connect_failures[MAC_A] = 1
+    victim = _steered(hass, scanner)
+
+    _lift(victim, scanner, 2007.0 + CONTENDED_PENALTY_TTL_S)
+
+    assert scanner._connect_failures == {MAC_A: 1}
+
+
+async def test_lifting_leaves_a_counter_habluetooth_already_reset_alone(
+    hass: HomeAssistant,
+) -> None:
+    """A success through the proxy wiped our penalty; what is there now is not
+    ours to subtract from."""
+    scanner = _scanner()
+    victim = _steered(hass, scanner)
+    scanner._connect_failures[MAC_A] = 1
+
+    _lift(victim, scanner, 2007.0 + CONTENDED_PENALTY_TTL_S)
+
+    assert scanner._connect_failures == {MAC_A: 1}
+
+
+async def test_a_second_collision_restarts_the_ttl(hass: HomeAssistant) -> None:
+    scanner = _scanner()
+    victim = _steered(hass, scanner, at=2007.0)
+    newcomer = next(
+        c for c in hass.data["daikin_madoka_coordinators"] if c is not victim
+    )
+    later = 2007.0 + CONTENDED_PENALTY_TTL_S / 2
+    victim.controller.connection.connected_source = PROXY_SHARED
+    victim._connected_at = later - 7.0
+    newcomer._connected_at = later - 1.0
+    by_source, seen = _patched_bluetooth(scanner, [PROXY_SHARED, PROXY_OTHER])
+    with by_source, seen, patch(f"{COORDINATOR}.monotonic", return_value=later):
+        _drop(victim)
+
+    _lift(victim, scanner, 2007.0 + CONTENDED_PENALTY_TTL_S)
+    assert scanner._connect_failures == {MAC_A: 2 * CONTENDED_PATH_PENALTY}
+
+    _lift(victim, scanner, later + CONTENDED_PENALTY_TTL_S)
+    assert scanner._connect_failures == {}
+
+
+async def test_every_poll_lifts_what_has_expired(hass: HomeAssistant) -> None:
+    scanner = _scanner()
+    victim = _steered(hass, scanner)
+
+    with patch.object(
+        victim, "_async_update_data_inner", return_value={}
+    ), patch(f"{BLUETOOTH}.async_scanner_by_source", return_value=scanner), patch(
+        f"{COORDINATOR}.monotonic", return_value=2007.0 + CONTENDED_PENALTY_TTL_S
+    ):
+        await victim._async_update_data()
+
+    assert scanner._connect_failures == {}
+
+
+async def test_unloading_lifts_every_penalty(hass: HomeAssistant) -> None:
+    """A reload must not leave an invisible exile behind in habluetooth."""
+    scanner = _scanner()
+    victim = _steered(hass, scanner)
+
+    with patch(f"{BLUETOOTH}.async_scanner_by_source", return_value=scanner):
+        victim.async_shutdown_extras()
+
+    assert scanner._connect_failures == {}
 
 
 async def test_an_exception_in_the_steering_never_reaches_the_library(
