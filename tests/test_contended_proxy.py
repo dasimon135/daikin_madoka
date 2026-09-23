@@ -375,7 +375,9 @@ async def test_the_penalty_holds_until_its_ttl(hass: HomeAssistant) -> None:
     assert scanner._connect_failures == {MAC_A: CONTENDED_PATH_PENALTY}
 
 
-async def test_the_penalty_is_lifted_after_its_ttl(hass: HomeAssistant) -> None:
+async def test_the_penalty_is_lifted_after_its_ttl(
+    hass: HomeAssistant, caplog
+) -> None:
     """habluetooth clears it only on a success THROUGH that proxy, which it no
     longer tries - so without this the thermostat is exiled for good."""
     scanner = _scanner()
@@ -384,6 +386,7 @@ async def test_the_penalty_is_lifted_after_its_ttl(hass: HomeAssistant) -> None:
     _lift(victim, scanner, 2007.0 + CONTENDED_PENALTY_TTL_S)
 
     assert scanner._connect_failures == {}
+    assert "allowed again" in caplog.text
 
 
 async def test_lifting_keeps_the_failures_habluetooth_counted_itself(

@@ -800,6 +800,11 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
                 failures.pop(self.address, None)
             else:
                 failures[self.address] = current - charged
+            _LOGGER.info(
+                "%s: %s is allowed again after the collision there",
+                self.address,
+                self._proxy_names([source]),
+            )
 
     async def _async_update_data(self) -> dict:
         """Poll the device, persisting whatever the attempt established."""
