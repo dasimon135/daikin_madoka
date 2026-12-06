@@ -106,7 +106,7 @@ One device per thermostat, carrying:
   every five minutes, the older totals once a day, to keep Bluetooth traffic
   down. **Energy today** is the one to pick in the Energy dashboard; the other
   five are plain read-outs. Not every indoor unit keeps these counters. An
-  FBA140A ducted unit with one BRC1H reports them
+  FBA140A indoor unit with one BRC1H reports them
   ([#166](https://github.com/dasimon135/daikin_madoka/issues/166)); one
   that does not answers with an empty value, the integration says so once in
   the log and stops asking, and the sensors stay empty while everything else
