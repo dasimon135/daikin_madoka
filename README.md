@@ -200,7 +200,9 @@ Remember the bond is per proxy: re-pairing restores one path, and another proxy 
 > ℹ️ **Reported working by users, not tested here** (all thermostats here sit
 > behind ESPHome proxies). A user runs three BRC1H this way on Home Assistant
 > OS with a Raspberry Pi 4's built-in adapter
-> ([#149](https://github.com/dasimon135/daikin_madoka/issues/149#issuecomment-7475975259)).
+> ([#149](https://github.com/dasimon135/daikin_madoka/issues/149#issuecomment-7475975259)),
+> and the sequence below paired a BRC1H52W on another Pi
+> ([#172](https://github.com/dasimon135/daikin_madoka/issues/172#issuecomment-7498250902)).
 
 The config flow cannot pair over the local adapter by itself: the BRC1H only
 accepts a pairing confirmed with its 6-digit code, and Home Assistant registers
