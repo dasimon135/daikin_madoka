@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <map>
 #include <vector>
 #include <string>
 
@@ -66,6 +67,7 @@ class Madoka : public madoka_base::MadokaBase {
   const char *tag_() const override;
   const char *label_() const override { return "Daikin Madoka Climate Controller"; }
   void parse_cb_(std::vector<uint8_t> msg) override;
+  std::map<uint16_t, std::vector<uint8_t>> debug_last_frames_;  // debug only, see parse_cb_
   void query_appliance_state_() override;
   void on_disconnect_() override;
 

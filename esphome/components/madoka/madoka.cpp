@@ -182,6 +182,17 @@ void Madoka::parse_cb_(std::vector<uint8_t> msg) {
   // real units send zero-length values.
   const uint16_t function_id = frame_function_id(msg);
 
+  // DEBUG ONLY (read-only): log each reply in full, once per distinct content
+  // per function, so a setting changed on the thermostat shows up as a diff.
+  // Not meant to be merged. Looks for where the setback temperature lives (#175).
+  {
+    auto &last = this->debug_last_frames_[function_id];
+    if (last != msg) {
+      last = msg;
+      ESP_LOGI(TAG, "frame 0x%04X: %s", function_id, format_hex_pretty(msg).c_str());
+    }
+  }
+
   switch (function_id) {
     case CMD_GET_SETTING_STATUS:
       this->for_each_argument_(msg, [this](const FrameArgument &arg) {
