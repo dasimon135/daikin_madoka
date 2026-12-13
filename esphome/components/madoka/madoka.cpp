@@ -39,31 +39,32 @@ const char *Madoka::tag_() const { return TAG; }
 
 void Madoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
 
-// DEBUG ONLY, not meant to be merged (#175). GET functions this component never
-// polls, asked once per connection to find where the setback temperature lives.
-// None of them is known to hold it: this is a sweep, not a lead. Every id must
-// be in the GET range (0x0xxx); SET functions (0x4xxx) change the unit and are
-// refused below. 0x0114 is documented in docs/plans/2026-11-20-unit-thermistors-design.md,
-// 0x0140 appears only as an example in docs/reverse-engineering-vam.md.
-static const uint16_t PROBE_FUNCTIONS[] = {0x0010, 0x0060, 0x0070, 0x0080, 0x0114, 0x0140, 0x0220};
-static const size_t PROBE_PER_POLL = 2;
+// DEBUG ONLY, not meant to be merged (#175). GET function read on every poll to
+// confirm where the setback temperature lives. 0x0021 is the setback function
+// according to the reporter of #175 (from the official app, not yet seen on a
+// unit). The first sweep (0x0010, 0x0060, 0x0070, 0x0080, 0x0114, 0x0140,
+// 0x0220) found nothing and is not repeated. Every id must be in the GET range
+// (0x0xxx); SET functions (0x4xxx) change the unit and are refused below.
+static const uint16_t PROBE_FUNCTIONS[] = {0x0021};
+static const uint16_t PROBE_SETBACK = 0x0021;
 
 void Madoka::query_appliance_state_() {
   this->query_(CMD_GET_SETPOINT, std::vector<uint8_t>{0x00, 0x00}, 50);
   this->query_(CMD_GET_FAN_SPEED, std::vector<uint8_t>{0x00, 0x00}, 50);
 
-  // Two probes per poll, each id once per connection, so the 50 ms the base
-  // blocks after every query is not multiplied on every cycle.
-  const size_t total = sizeof(PROBE_FUNCTIONS) / sizeof(PROBE_FUNCTIONS[0]);
-  for (size_t n = 0; n < PROBE_PER_POLL && this->probe_next_ < total; n++, this->probe_next_++) {
-    const uint16_t id = PROBE_FUNCTIONS[this->probe_next_];
+  // Every poll, so a change shows up on the next cycle after a reconnect.
+  // "sent" is logged once per connection, to show an id that gets no answer.
+  for (const uint16_t id : PROBE_FUNCTIONS) {
     if ((id & 0xF000) != 0) {
       ESP_LOGW(TAG, "probe 0x%04X refused: not a GET function", id);
       continue;
     }
-    ESP_LOGI(TAG, "probe 0x%04X sent (read-only, empty arguments)", id);
+    if (this->probe_next_ == 0) {
+      ESP_LOGI(TAG, "probe 0x%04X sent (read-only, empty arguments)", id);
+    }
     this->query_(id, std::vector<uint8_t>{0x00, 0x00}, 50);
   }
+  this->probe_next_ = 1;
 }
 
 void Madoka::on_disconnect_() {
@@ -215,6 +216,20 @@ void Madoka::parse_cb_(std::vector<uint8_t> msg) {
       last = msg;
       ESP_LOGI(TAG, "frame 0x%04X: %s", function_id, format_hex_pretty(msg).c_str());
     }
+  }
+
+  // DEBUG ONLY (#175): decode the layout the reporter read in the app, so the
+  // log says in degrees what the frame above says in bytes. 0x20 cooling and
+  // 0x21 heating setback setpoints in 1/128 C, like 0x0040; 0x30 enabled bits.
+  if (function_id == PROBE_SETBACK) {
+    this->for_each_argument_(msg, [](const FrameArgument &arg) {
+      if ((arg.id == 0x20 || arg.id == 0x21) && arg.len >= 2) {
+        ESP_LOGI(TAG, "setback %s setpoint: %.1f C", arg.id == 0x20 ? "cooling" : "heating",
+                 (float) arg.u16() / 128);
+      } else if (arg.id == 0x30 && arg.len >= 1) {
+        ESP_LOGI(TAG, "setback enabled bits: 0x%02X", arg.value[0]);
+      }
+    });
   }
 
   switch (function_id) {
