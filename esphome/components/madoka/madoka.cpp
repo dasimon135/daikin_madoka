@@ -39,12 +39,36 @@ const char *Madoka::tag_() const { return TAG; }
 
 void Madoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
 
+// DEBUG ONLY, not meant to be merged (#175). GET functions this component never
+// polls, asked once per connection to find where the setback temperature lives.
+// None of them is known to hold it: this is a sweep, not a lead. Every id must
+// be in the GET range (0x0xxx); SET functions (0x4xxx) change the unit and are
+// refused below. 0x0114 is documented in docs/plans/2026-11-20-unit-thermistors-design.md,
+// 0x0140 appears only as an example in docs/reverse-engineering-vam.md.
+static const uint16_t PROBE_FUNCTIONS[] = {0x0010, 0x0060, 0x0070, 0x0080, 0x0114, 0x0140, 0x0220};
+static const size_t PROBE_PER_POLL = 2;
+
 void Madoka::query_appliance_state_() {
   this->query_(CMD_GET_SETPOINT, std::vector<uint8_t>{0x00, 0x00}, 50);
   this->query_(CMD_GET_FAN_SPEED, std::vector<uint8_t>{0x00, 0x00}, 50);
+
+  // Two probes per poll, each id once per connection, so the 50 ms the base
+  // blocks after every query is not multiplied on every cycle.
+  const size_t total = sizeof(PROBE_FUNCTIONS) / sizeof(PROBE_FUNCTIONS[0]);
+  for (size_t n = 0; n < PROBE_PER_POLL && this->probe_next_ < total; n++, this->probe_next_++) {
+    const uint16_t id = PROBE_FUNCTIONS[this->probe_next_];
+    if ((id & 0xF000) != 0) {
+      ESP_LOGW(TAG, "probe 0x%04X refused: not a GET function", id);
+      continue;
+    }
+    ESP_LOGI(TAG, "probe 0x%04X sent (read-only, empty arguments)", id);
+    this->query_(id, std::vector<uint8_t>{0x00, 0x00}, 50);
+  }
 }
 
 void Madoka::on_disconnect_() {
+  // DEBUG ONLY: probe again after the next connection.
+  this->probe_next_ = 0;
   // A VAM has no setpoint, so clearing it is the thermostat's business rather
   // than the base's.
   this->target_temperature = NAN;
@@ -181,6 +205,17 @@ void Madoka::parse_cb_(std::vector<uint8_t> msg) {
   // the frame; each case below still checks arg.len before reading, because
   // real units send zero-length values.
   const uint16_t function_id = frame_function_id(msg);
+
+  // DEBUG ONLY (read-only): log each reply in full, once per distinct content
+  // per function, so a setting changed on the thermostat shows up as a diff.
+  // Not meant to be merged. Looks for where the setback temperature lives (#175).
+  {
+    auto &last = this->debug_last_frames_[function_id];
+    if (last != msg) {
+      last = msg;
+      ESP_LOGI(TAG, "frame 0x%04X: %s", function_id, format_hex_pretty(msg).c_str());
+    }
+  }
 
   switch (function_id) {
     case CMD_GET_SETTING_STATUS:

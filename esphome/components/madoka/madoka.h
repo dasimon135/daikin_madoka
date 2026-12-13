@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <map>
 #include <vector>
 #include <string>
 
@@ -59,6 +60,9 @@ class Madoka : public madoka_base::MadokaBase {
   // has to carry the gap. Defaults to 0 so a controller that does not report
   // the argument keeps the equal-pair behaviour.
   uint8_t min_differential_ = 0;
+  // DEBUG ONLY, see parse_cb_ and query_appliance_state_ (#175).
+  std::map<uint16_t, std::vector<uint8_t>> debug_last_frames_;
+  size_t probe_next_{0};
   sensor::Sensor *outdoor_temperature_sensor_{nullptr};
   binary_sensor::BinarySensor *setback_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *defrost_binary_sensor_{nullptr};
