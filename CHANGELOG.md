@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fewer false pairing alarms, on pymadoka-ng 0.7.1
+
+- **One dropped link no longer marks a Bluetooth proxy as having refused the
+  pairing.** When the link to the thermostat went away before pairing finished
+  (ESP-IDF code 102), for instance while every proxy reconnects after a Home
+  Assistant restart, the proxy was recorded as refused at the first failure.
+  It now counts as a pairing timeout, which takes three rounds in a row to
+  report a pairing problem. A proxy that really lost its key is still
+  reported.
+- **Thermostat answers of some lengths are no longer cut short.** The library
+  could declare a long answer complete one Bluetooth packet too early.
+
+Both ran on four BRC1H thermostats, which came back normally after a restart.
+No code 102 occurred during that run, so the first fix is covered by the
+library's unit tests only.
+
 ## v3.16.0 - December 2026
 
 The four v3.16.0 betas, as one stable release, on pymadoka-ng 0.7.0. The code
