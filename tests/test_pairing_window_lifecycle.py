@@ -221,3 +221,52 @@ async def test_a_poll_already_in_flight_does_not_spend_the_window(
     # The window is still open on purpose, so its TTL timer is still armed.
     coordinator.async_shutdown_extras()
     await coordinator.async_shutdown()
+
+
+async def test_a_successful_poll_in_flight_does_not_spend_the_window(
+    hass: HomeAssistant,
+) -> None:
+    """A press during a poll that then SUCCEEDS keeps its permission.
+
+    Salon, 2026-12-25: Reconnect was pressed while a poll over the live link
+    was reading features. The link went away, the remaining queries were
+    skipped, and the poll still counted as a success because some features had
+    answered. Its success path closed the window just opened, so Home Assistant
+    picked a new proxy for the press and the integration refused it as unbonded.
+    """
+    entry = _entry(hass)
+    controller = _controller()
+    controller.connection.connection_status = ConnectionStatus.CONNECTED
+    coordinator = _coordinator(hass, entry, controller)
+    state = async_pairing_state(hass, MAC)
+    windows_at_connect: list[bool] = []
+
+    async def _update_while_the_user_presses() -> None:
+        # Only the first poll is the one the press lands in.
+        if not windows_at_connect:
+            controller.connection.connection_status = ConnectionStatus.DISCONNECTED
+            coordinator._async_open_pairing_window()
+
+    async def _connect() -> None:
+        windows_at_connect.append(state.pairing_window)
+        controller.connection.connection_status = ConnectionStatus.CONNECTED
+
+    controller.update = AsyncMock(side_effect=_update_while_the_user_presses)
+    controller.start = AsyncMock(side_effect=_connect)
+
+    present, scanner = _patched_bluetooth()
+    with present, scanner:
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success
+        assert state.pairing_window is True
+        assert controller.connection.pair_timeout == PAIRING_WINDOW_TIMEOUT
+
+        # The attempt the press asked for runs under the window, and ends it.
+        await coordinator.async_refresh()
+
+    assert windows_at_connect == [True]
+    assert coordinator.last_update_success
+    assert state.pairing_window is False
+    assert controller.connection.pair_timeout == AUTOMATIC_PAIR_TIMEOUT
+
+    await coordinator.async_shutdown()

@@ -678,6 +678,9 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         self._window_pinned = False
         self._window_attempt_running = False
         self._window_expired = False
+        # Whether the poll in progress ran under the window (see
+        # _async_update_data_inner).
+        self._poll_spends_window = False
         # Consecutive answered polls each feature sat out, by attribute name;
         # see _async_drop_silent_features. Per instance on purpose: a rebuilt
         # coordinator comes with a rebuilt Controller whose statuses are empty.
@@ -742,6 +745,10 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
 
     async def _async_update_data_inner(self) -> dict:
         """Poll the device, tracking sustained failures for a repair issue."""
+        # Whether this poll may spend an open pairing window. A Reconnect press
+        # acts outside the refresh lock, so the window can also open while the
+        # poll is already reading features over the previous link.
+        self._poll_spends_window = self._pairing.pairing_window
         try:
             data = await self._async_poll()
         except _PollSkipped as err:
@@ -843,6 +850,14 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         self._unbonded_path_verdicts = 0
         self._async_corroborate_other_streaks()
         self._clear_issues()
+        # The window is permission for one deliberate attempt, not a standing
+        # grant: close it as soon as the device is reachable again. But only a
+        # poll that ran under the window has spent it. One a press landed in
+        # can still succeed on what it read before the link went away, and
+        # closing here refused the very proxy that press was made to pair.
+        # The press's own attempt, or the TTL, closes it instead.
+        if self._poll_spends_window:
+            self._async_close_pairing_window()
         self._async_close_reauth()
         # Full clear only here: an unload (which also runs _clear_issues via
         # async_shutdown_extras) must NOT lift the suspension, or a simple
@@ -884,6 +899,7 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
             # before connecting: Reconnect acts outside the refresh lock, so the
             # press can land while an automatic attempt is still failing.
             spends_window = self._pairing.pairing_window
+            self._poll_spends_window = spends_window
             # The TTL must not expire under this attempt: it would hand the
             # automatic pairing budget back mid-handshake. Expiry is deferred
             # to the end of the attempt instead.
@@ -2192,11 +2208,8 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         self._pairing_issue_active = False
         self._pairing_slow_issue_active = False
         self._unbonded_path_issue_active = False
-        # The window is permission for one deliberate attempt, not a standing
-        # grant: close it as soon as the device is reachable again. The
-        # suspension is deliberately NOT cleared here — this also runs on
+        # The suspension is deliberately NOT cleared here: this also runs on
         # unload, and a reload must not re-arm the prompt salvo.
-        self._async_close_pairing_window()
         ir.async_delete_issue(self.hass, DOMAIN, f"unreachable_{self.address}")
         ir.async_delete_issue(self.hass, DOMAIN, f"pairing_required_{self.address}")
         ir.async_delete_issue(self.hass, DOMAIN, f"unbonded_path_{self.address}")
@@ -2228,9 +2241,9 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         if self._boost_unsub is not None:
             self._boost_unsub()
             self._boost_unsub = None
-        # Explicit even though _clear_issues closes the window too: an armed
-        # TTL callback must never outlive the coordinator it points at.
-        self._async_cancel_pairing_window_timer()
+        # An unload ends an open window outright, and with it the TTL timer:
+        # an armed callback must never outlive the coordinator it points at.
+        self._async_close_pairing_window()
         self._clear_issues()
 
     @property
