@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.16.1 - December 2026
 
 ### Fewer false pairing alarms, on pymadoka-ng 0.7.1
 
@@ -14,9 +14,19 @@
 - **Thermostat answers of some lengths are no longer cut short.** The library
   could declare a long answer complete one Bluetooth packet too early.
 
-Both ran on four BRC1H thermostats, which came back normally after a restart.
-No code 102 occurred during that run, so the first fix is covered by the
-library's unit tests only.
+Both ran on four BRC1H thermostats behind ESPHome proxies: all four came back
+by themselves after each of the three Home Assistant restarts checked. No code
+102 occurred during those runs, so the first fix is covered by the library's
+unit tests only.
+
+The integration's own code is unchanged since v3.16.0: no entity, option or
+default moves.
+
+### Documentation
+
+The README now says that the BRC1HHDAK, the Madoka fitted with Altherma 3 heat
+pumps, is reported by an owner to use Bluetooth for firmware updates only
+([#187](https://github.com/dasimon135/daikin_madoka/issues/187)).
 
 ## v3.16.0 - December 2026
 
