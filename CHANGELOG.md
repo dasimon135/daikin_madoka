@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v3.16.2 - December 2026
 
 ### Reconnect keeps its permission to pair a new proxy
 
@@ -10,6 +10,16 @@ thermostat, that reading could still end as a success and withdraw the
 permission before the attempt was made: the new proxy was then refused, with
 nothing on screen to say why. Only an attempt made after the press now uses the
 permission up.
+
+If Reconnect did nothing when you tried to add a proxy, update and press it
+again.
+
+Checked on a BRC1H behind ESPHome proxies: with Reconnect pressed during a
+reading, the permission now holds and the thermostat comes back. The proxy it
+came back through was already paired by then, so pairing a new one in that exact
+case is covered by the automated test only.
+
+No entity, option or default changes.
 
 ## v3.16.1 - December 2026
 
