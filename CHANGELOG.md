@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Reconnect keeps its permission to pair a new proxy
+
+Pressing **Reconnect** allows one attempt through a Bluetooth proxy that is not
+paired yet. When the press landed while the integration was reading the
+thermostat, that reading could still end as a success and withdraw the
+permission before the attempt was made: the new proxy was then refused, with
+nothing on screen to say why. Only an attempt made after the press now uses the
+permission up.
+
 ## v3.16.1 - December 2026
 
 ### Fewer false pairing alarms, on pymadoka-ng 0.7.1
