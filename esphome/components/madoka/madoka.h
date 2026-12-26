@@ -97,6 +97,7 @@ class Madoka : public madoka_base::MadokaBase {
   int setback_cooling_upper_{-1};
 
   const char *tag_() const override;
+  bool one_request_at_a_time_() const override { return true; }
   const char *label_() const override { return "Daikin Madoka Climate Controller"; }
   void parse_cb_(std::vector<uint8_t> msg) override;
   void query_appliance_state_() override;
