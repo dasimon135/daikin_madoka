@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "0 4 * * 1"
 
+# The jobs only read the repository. Stated here so they never get the write
+# token this repository hands out by default.
+permissions:
+  contents: read
+
 jobs:
   hassfest:
     name: hassfest
