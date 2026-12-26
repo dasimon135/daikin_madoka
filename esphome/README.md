@@ -228,9 +228,32 @@ active mode (heating in `heat`, cooling otherwise) and returns the other
 register to the last value it read from the thermostat — the same rule the
 native integration follows.
 
+While the unit is off, that mode is the one the thermostat will start in: the
+entity shows, and writes, the setpoint of that mode.
+
+The slider always covers 16-32 °C, because ESPHome cannot change it at runtime.
+A setpoint outside the limits the thermostat reports is refused and logged: the
+thermostat itself would drop it without an error.
+
 > **Behaviour change**: before this version the ESP32 entity always announced
 > two setpoints. After updating the external component it exposes only one,
 > unless you add `dual_setpoint: true`.
+
+## Requests wait for their answer
+
+The thermostat answers every request, commands included, but skips some of
+those sent back to back, and Home Assistant then keeps showing the old state.
+The `madoka` platform therefore sends a request only once the previous one is
+answered. A request left unanswered for half a second is sent again, twice at
+most.
+
+## Mode changes are read back
+
+Four seconds after a mode or on/off command, the component also reads the mode
+back and sends the command again if it was not applied, up to three times, with
+a warning in the log each time. A change made on the thermostat's own screen
+within those seconds is therefore overridden by the one Home Assistant asked
+for.
 
 ## Extra entities on the madoka platform
 
