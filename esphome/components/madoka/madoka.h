@@ -69,6 +69,21 @@ class Madoka : public madoka_base::MadokaBase {
   // has to carry the gap. Defaults to 0 so a controller that does not report
   // the argument keeps the equal-pair behaviour.
   uint8_t min_differential_ = 0;
+  // Limits the unit reports for each setpoint register, in whole degrees; -1
+  // until it has, or for good on a controller that does not report them.
+  int cooling_lower_{-1};
+  int cooling_upper_{-1};
+  int heating_lower_{-1};
+  int heating_upper_{-1};
+  // Power and operation mode come in two separate frames. Until both have been
+  // read on this connection, the mode is not known and must not be published.
+  bool device_mode_read_{false};
+  bool mode_resolved_{false};
+  // The mode asked for by the last climate call, until a read confirms it: the
+  // write is sent without response and a unit that misses it says nothing.
+  optional<climate::ClimateMode> requested_mode_{};
+  uint8_t mode_resends_{0};
+  bool mode_check_due_{false};
   sensor::Sensor *outdoor_temperature_sensor_{nullptr};
   binary_sensor::BinarySensor *setback_binary_sensor_{nullptr};
   binary_sensor::BinarySensor *defrost_binary_sensor_{nullptr};
@@ -88,6 +103,14 @@ class Madoka : public madoka_base::MadokaBase {
   void on_disconnect_() override;
 
   void apply_setpoints_();
+  /// Whether the unit's own operation mode is heating. It keeps that mode while
+  /// powered off, when the climate mode only says OFF.
+  bool device_heating_() const;
+  void send_mode_(climate::ClimateMode mode);
+  /// Read the mode back a few seconds after a write.
+  void schedule_mode_check_();
+  /// Compare the mode just read with the one asked for, and resend it if needed.
+  void check_requested_mode_();
 
   void control(const climate::ClimateCall &call) override;
 
