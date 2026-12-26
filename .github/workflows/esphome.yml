@@ -21,6 +21,11 @@ on:
       - ".github/workflows/esphome.yml"
   workflow_dispatch:
 
+# The jobs only read the repository. Stated here so they never get the write
+# token this repository hands out by default.
+permissions:
+  contents: read
+
 env:
   # Pinned so an ESPHome release cannot turn an unrelated PR red. Bump
   # deliberately, with any resulting component fixes in the same PR.
