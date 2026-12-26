@@ -239,10 +239,17 @@ thermostat itself would drop it without an error.
 > two setpoints. After updating the external component it exposes only one,
 > unless you add `dual_setpoint: true`.
 
+## Requests wait for their answer
+
+The thermostat answers every request, commands included, but skips some of
+those sent back to back, and Home Assistant then keeps showing the old state.
+The `madoka` platform therefore sends a request only once the previous one is
+answered. A request left unanswered for half a second is sent again, twice at
+most.
+
 ## Mode changes are read back
 
-A thermostat occasionally misses a mode or on/off command, and nothing in the
-protocol says so. Four seconds after sending one, the component reads the mode
+Four seconds after a mode or on/off command, the component also reads the mode
 back and sends the command again if it was not applied, up to three times, with
 a warning in the log each time. A change made on the thermostat's own screen
 within those seconds is therefore overridden by the one Home Assistant asked
