@@ -109,6 +109,12 @@ ENERGY_CONSUMPTION_COMMAND = 0x0120
 ENERGY_PRIVILEGE_COMMAND = 0x4112
 ENERGY_PRIVILEGE_PARAMETER = 0xFE
 ENERGY_SCAN_INTERVAL = 300
+# A unit without counters says so (an empty answer) and is left alone. One that
+# does not answer the question at all, this many polls in a row and before it
+# ever has, is asked again only after ENERGY_PROBE_RETRY_INTERVAL: each try
+# costs two ten-second timeouts inside the poll.
+ENERGY_PROBE_MAX_FAILURES = 3
+ENERGY_PROBE_RETRY_INTERVAL = 3600
 # Unit status thermistors (#162): one read is about ten round trips (0x4111
 # start, 0x0111 indoor and outdoor pages re-asked while pending, 0x4111 stop),
 # so it runs at most every THERMISTOR_SCAN_INTERVAL seconds, gives up after
