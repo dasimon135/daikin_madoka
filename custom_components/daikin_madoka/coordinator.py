@@ -41,6 +41,7 @@ from .const import (
     CONF_PREFERRED_SOURCE,
     CONNECT_TIMEOUT,
     DEVICE_INFO_MAX_ATTEMPTS,
+    DEVICE_INFO_READ_TIMEOUT,
     DOMAIN,
     ENERGY_CONSUMPTION_COMMAND,
     ENERGY_PARAMETERS,
@@ -55,6 +56,7 @@ from .const import (
     POLL_TIMEOUT,
     ROUND_HEADROOM_S,
     STALE_GRACE,
+    STOP_TIMEOUT,
     THERMISTOR_MAX_AGE,
     THERMISTOR_READ_TIMEOUT,
     THERMISTOR_SCAN_INTERVAL,
@@ -1188,8 +1190,11 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         """Force a fresh BLE connection, then refresh."""
         conn = self.controller.connection
         try:
-            await self.controller.stop()
+            async with asyncio.timeout(STOP_TIMEOUT):
+                await self.controller.stop()
         except Exception:
+            # A deadline that ran out lands here too: the flags below are
+            # reset either way, so the next poll connects afresh.
             _LOGGER.debug("Reconnect: stop failed for %s", self.address, exc_info=True)
         # stop() -> cleanup() sets the library's _closing flag, which makes the
         # next start() bail out immediately; clear it so the coordinator's poll
@@ -2335,7 +2340,8 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
             return
         self._device_info_attempts += 1
         try:
-            await self.controller.read_info()
+            async with asyncio.timeout(DEVICE_INFO_READ_TIMEOUT):
+                await self.controller.read_info()
         except Exception:
             _LOGGER.debug(
                 "Could not read device info for %s", self.address, exc_info=True

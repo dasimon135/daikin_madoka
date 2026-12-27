@@ -14,6 +14,17 @@ not close it.
 Covered by the automated tests only so far: not yet checked on a restart of a
 real installation.
 
+### A link that stops answering no longer holds a poll, an unload or Reconnect
+
+Three waits had no deadline of their own: reading the device information at
+the end of a successful poll, and closing the link on unload and on
+**Reconnect**. If the link stopped answering in the middle, the poll never
+returned and no later poll ran, or the unload never finished and blocked the
+reload behind it. Each now gives up after 20 seconds and carries on.
+
+Covered by the automated tests only: a link that hangs at that exact moment
+was not reproduced on a thermostat.
+
 ## v3.16.2 - December 2026
 
 ### Reconnect keeps its permission to pair a new proxy
