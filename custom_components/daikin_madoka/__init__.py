@@ -1,4 +1,5 @@
 """Platform for the Daikin BRC1H (Madoka) thermostat."""
+import asyncio
 import logging
 
 from pymadoka import (
@@ -29,6 +30,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEVICE_TYPE_VENTILATION,
     DOMAIN,
+    STOP_TIMEOUT,
 )
 from .coordinator import (
     MadokaConfigEntry,
@@ -349,7 +351,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MadokaConfigEntry) -> bo
 async def _safe_stop(controller: Controller) -> None:
     """Stop a controller, ignoring shutdown errors."""
     try:
-        await controller.stop()
+        async with asyncio.timeout(STOP_TIMEOUT):
+            await controller.stop()
     except Exception:
         _LOGGER.debug("Error stopping controller", exc_info=True)
 
