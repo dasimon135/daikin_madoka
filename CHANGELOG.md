@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Bluetooth proxies are set up before the integration
+
+The integration now depends on Home Assistant's `bluetooth_adapters`, as the
+core Bluetooth integrations do. Home Assistant then sets up the integrations
+that provide Bluetooth proxies (ESPHome, Shelly) before this one, instead of in
+no particular order. A proxy still takes its own time to connect afterwards, so
+this narrows the window after a restart where no proxy is known yet; it does
+not close it.
+
+Covered by the automated tests only so far: not yet checked on a restart of a
+real installation.
+
 ## v3.16.2 - December 2026
 
 ### Reconnect keeps its permission to pair a new proxy
