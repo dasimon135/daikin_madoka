@@ -14,6 +14,29 @@ not close it.
 Covered by the automated tests only so far: not yet checked on a restart of a
 real installation.
 
+### A link that stops answering no longer holds a poll, an unload or Reconnect
+
+Three waits had no deadline of their own: reading the device information at
+the end of a successful poll, and closing the link on unload and on
+**Reconnect**. If the link stopped answering in the middle, the poll never
+returned and no later poll ran, or the unload never finished and blocked the
+reload behind it. Each now gives up after 20 seconds and carries on.
+
+Covered by the automated tests only: a link that hangs at that exact moment
+was not reproduced on a thermostat.
+
+### A thermostat that never answers the energy counters is asked less often
+
+Only with the energy option on. A unit without counters says so and is left
+alone. One that did not answer the question at all was asked again at every
+poll, at the cost of two ten-second timeouts and a warning each time. After
+three polls in a row without an answer, and as long as it has never answered,
+it is now asked again once an hour. A unit that has answered before is still
+asked at every poll.
+
+Covered by the automated tests only: no unit that stays silent on that
+question was available to try it on.
+
 ## v3.16.2 - December 2026
 
 ### Reconnect keeps its permission to pair a new proxy
