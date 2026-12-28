@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/dasimon135/daikin_madoka)](https://github.com/dasimon135/daikin_madoka/releases)
 [![CI](https://github.com/dasimon135/daikin_madoka/actions/workflows/ci.yml/badge.svg)](https://github.com/dasimon135/daikin_madoka/actions/workflows/ci.yml)
 [![Validate](https://github.com/dasimon135/daikin_madoka/actions/workflows/validate.yml/badge.svg)](https://github.com/dasimon135/daikin_madoka/actions/workflows/validate.yml)
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
+[![Marketplace Default](https://img.shields.io/badge/Marketplace-Default-41BDF5.svg)](https://github.com/hacs/integration)
 [![License](https://img.shields.io/github/license/dasimon135/daikin_madoka)](LICENSE)
 
 Control a Daikin **BRC1H "Madoka"** wall thermostat from Home Assistant, over
@@ -45,7 +45,7 @@ otherwise, can change those. Both are explained under
 ## Two ways to do it
 
 **Most people want Option 1**: a normal Home Assistant integration, installed
-from HACS, that reaches the thermostat through whatever Bluetooth you already
+from the Marketplace, that reaches the thermostat through whatever Bluetooth you already
 have. Discovery, options and diagnostics all live inside Home Assistant.
 
 **Option 2 is a dedicated bridge**: an ESP32 running ESPHome that owns the
@@ -55,7 +55,7 @@ device its own board, or if you already run everything through ESPHome.
 | | Option 1 — HA integration | Option 2 — ESPHome |
 |---|---|---|
 | Extra hardware | none, if Home Assistant is already in range | an ESP32 board |
-| Installed from | HACS | the ESPHome dashboard |
+| Installed from | the Marketplace | the ESPHome dashboard |
 | HA in a container or VM | fine through a proxy; a local adapter needs D-Bus set up | fine either way |
 
 Both are equally capable — this is a matter of where you want the device to live.
@@ -70,14 +70,15 @@ or an ESPHome Bluetooth proxy, using the
 
 ### Installation
 
-**From HACS (recommended).** This integration is in the default HACS store, so
-there is no custom repository to add. This button opens it straight in your own
+**From the Marketplace (HACS before Home Assistant 2026.11), recommended.** This
+integration is listed there by default, so there is no custom repository to add. This button opens it straight in your own
 Home Assistant:
 
-[![Open the Daikin Madoka repository inside your Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dasimon135&repository=daikin_madoka&category=integration)
+[![Open the Daikin Madoka repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dasimon135&repository=daikin_madoka&category=integration)
 
-Download it there, then restart Home Assistant. If the button does not reach
-your instance, open HACS yourself and search for **Daikin Madoka**.
+Install it there, then restart Home Assistant if it asks for it. If the button
+does not reach your instance, open **Settings → Marketplace** yourself and search
+for **Daikin Madoka**.
 
 **Manual:**
 Copy `custom_components/daikin_madoka/` into your HA `custom_components/` directory, then restart.
@@ -734,7 +735,7 @@ To get a useful answer on the first exchange, include:
 New versions are announced here first. A short note may follow in the forum
 thread, but this page is the only complete record. To hear about one:
 
-- **HACS already offers you the update**, release notes included — nothing to do;
+- **the Marketplace already offers you the update**, release notes included — nothing to do;
 - subscribe to `https://github.com/dasimon135/daikin_madoka/releases.atom` in any
   RSS reader, or inside Home Assistant through the `feedreader` integration;
 - or use **Watch → Custom → Releases** on this repository.

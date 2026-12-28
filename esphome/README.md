@@ -68,7 +68,7 @@ external_components:
 
 - `main` — continuous integration, may carry changes not yet validated on hardware
 - `vX.Y.Z` tags — the stable versions ESPHome users should pin
-- HACS follows repository releases, so Home Assistant users are never forced onto `main`
+- the Marketplace follows repository releases, so Home Assistant users are never forced onto `main`
 
 The convention this repository follows:
 
