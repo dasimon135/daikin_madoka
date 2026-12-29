@@ -108,6 +108,8 @@ class Madoka : public madoka_base::MadokaBase {
   /// powered off, when the climate mode only says OFF.
   bool device_heating_() const;
   void send_mode_(climate::ClimateMode mode);
+  /// Write both setpoint registers, or refuse a pair the unit would drop.
+  void write_setpoints_(float cooling, float heating);
   /// Read the mode back a few seconds after a write.
   void schedule_mode_check_();
   /// Compare the mode just read with the one asked for, and resend it if needed.

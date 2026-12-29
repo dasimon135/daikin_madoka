@@ -172,6 +172,25 @@ void Madoka::check_requested_mode_() {
   this->should_update_ = true;
 }
 
+void Madoka::write_setpoints_(float cooling, float heating) {
+  // The unit applies the pair as a whole and drops it without a word when
+  // either register is outside its own limits. The slider cannot follow them
+  // (ESPHome traits are fixed), so refuse here and say why.
+  if (!setpoint_allowed((int) std::lround(cooling), this->cooling_lower_, this->cooling_upper_) ||
+      !setpoint_allowed((int) std::lround(heating), this->heating_lower_, this->heating_upper_)) {
+    ESP_LOGW(TAG, "Setpoint refused: cooling %.0f C (unit accepts %d to %d), heating %.0f C (unit accepts %d to %d)",
+             cooling, this->cooling_lower_, this->cooling_upper_, heating, this->heating_lower_, this->heating_upper_);
+    return;
+  }
+  uint16_t target_cooling = cooling * 128;
+  uint16_t target_heating = heating * 128;
+  this->query_(
+      CMD_SET_SETPOINT,
+      std::vector<uint8_t>{0x20, 0x02, (uint8_t) ((target_cooling >> 8) & 0xFF), (uint8_t) (target_cooling & 0xFF),
+                           0x21, 0x02, (uint8_t) ((target_heating >> 8) & 0xFF), (uint8_t) (target_heating & 0xFF)},
+      400);
+}
+
 void Madoka::control(const ClimateCall &call) {
   if (this->node_state != espbt::ClientState::ESTABLISHED)
     return;
@@ -184,12 +203,7 @@ void Madoka::control(const ClimateCall &call) {
   }
   if (this->dual_setpoint_ && call.get_target_temperature_low().has_value() &&
       call.get_target_temperature_high().has_value()) {
-    uint16_t target_low = *call.get_target_temperature_low() * 128;
-    uint16_t target_high = *call.get_target_temperature_high() * 128;
-    this->query_(CMD_SET_SETPOINT,
-                 std::vector<uint8_t>{0x20, 0x02, (uint8_t) ((target_high >> 8) & 0xFF), (uint8_t) (target_high & 0xFF),
-                                      0x21, 0x02, (uint8_t) ((target_low >> 8) & 0xFF), (uint8_t) (target_low & 0xFF)},
-                 400);
+    this->write_setpoints_(*call.get_target_temperature_high(), *call.get_target_temperature_low());
   }
   if (!this->dual_setpoint_ && call.get_target_temperature().has_value()) {
     float target = *call.get_target_temperature();
@@ -215,12 +229,14 @@ void Madoka::control(const ClimateCall &call) {
     float differential = (float) this->min_differential_;
     float cooling = target;
     float heating = target;
-    // A single call can carry both a mode and a setpoint; the mode being asked
-    // for is the one the pair has to suit. Otherwise it is the unit's own mode,
-    // which it keeps while off: going by the climate mode, a target set while
-    // off always landed on the cooling register, and a unit then started in
-    // heating showed it a differential too low.
-    ClimateMode effective_mode = call.get_mode().value_or(climate::CLIMATE_MODE_OFF);
+    // The mode being asked for is the one the pair has to suit, whether this
+    // call carries it or an earlier one did and it has not been read back yet:
+    // Home Assistant restores a scene with two calls, the mode then the
+    // setpoint. Otherwise it is the unit's own mode, which it keeps while off:
+    // going by the climate mode, a target set while off always landed on the
+    // cooling register, and a unit then started in heating showed it a
+    // differential too low.
+    ClimateMode effective_mode = this->requested_mode_.value_or(climate::CLIMATE_MODE_OFF);
     const bool heating_active = effective_mode == climate::CLIMATE_MODE_OFF
                                     ? this->device_heating_()
                                     : effective_mode == climate::CLIMATE_MODE_HEAT;
@@ -229,25 +245,7 @@ void Madoka::control(const ClimateCall &call) {
     } else {
       heating = target - differential;
     }
-    // The unit applies the pair as a whole and drops it without a word when
-    // either register is outside its own limits. The slider cannot follow them
-    // (ESPHome traits are fixed), so refuse here and say why.
-    if (!setpoint_allowed((int) std::lround(cooling), this->cooling_lower_, this->cooling_upper_) ||
-        !setpoint_allowed((int) std::lround(heating), this->heating_lower_, this->heating_upper_)) {
-      ESP_LOGW(TAG,
-               "Setpoint %.0f C refused: it needs cooling %.0f C (unit accepts %d to %d) and heating %.0f C (unit "
-               "accepts %d to %d)",
-               target, cooling, this->cooling_lower_, this->cooling_upper_, heating, this->heating_lower_,
-               this->heating_upper_);
-    } else {
-      uint16_t target_cooling = cooling * 128;
-      uint16_t target_heating = heating * 128;
-      this->query_(
-          CMD_SET_SETPOINT,
-          std::vector<uint8_t>{0x20, 0x02, (uint8_t) ((target_cooling >> 8) & 0xFF), (uint8_t) (target_cooling & 0xFF),
-                               0x21, 0x02, (uint8_t) ((target_heating >> 8) & 0xFF), (uint8_t) (target_heating & 0xFF)},
-          400);
-    }
+    this->write_setpoints_(cooling, heating);
   }
   if (call.get_fan_mode().has_value()) {
     uint8_t fan_mode = call.get_fan_mode().value();
