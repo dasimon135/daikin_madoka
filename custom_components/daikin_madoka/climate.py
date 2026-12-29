@@ -20,9 +20,6 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.components.climate.const import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -43,6 +40,13 @@ from .const import (
 )
 from .coordinator import MadokaConfigEntry
 from .entity import MadokaEntity
+
+# Keys of the climate.set_temperature arguments. Home Assistant 2027.1 deprecates
+# its own constants for them (removal in 2028.2) in favour of an enum that the
+# oldest supported core does not have.
+ATTR_HVAC_MODE = "hvac_mode"
+ATTR_TARGET_TEMP_HIGH = "target_temp_high"
+ATTR_TARGET_TEMP_LOW = "target_temp_low"
 
 # Home Assistant 2026.11 renamed the climate temperature members to native_*
 # (the old names warn and stop working in 2027.11). Older cores only read the
