@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v3.16.3 - December 2026
 
-### Bluetooth proxies are set up before the integration
+### Thermostats come back sooner after a Home Assistant restart
 
 The integration now depends on Home Assistant's `bluetooth_adapters`, as the
 core Bluetooth integrations do. Home Assistant then sets up the integrations
@@ -11,8 +11,10 @@ no particular order. A proxy still takes its own time to connect afterwards, so
 this narrows the window after a restart where no proxy is known yet; it does
 not close it.
 
-Covered by the automated tests only so far: not yet checked on a restart of a
-real installation.
+Checked on four BRC1H thermostats behind ESPHome proxies: over three restarts
+they were all back 51 to 89 seconds into the startup, against 148 to 168
+seconds over the two restarts before the change. How much you gain depends on
+your proxies and on what else Home Assistant loads.
 
 ### A link that stops answering no longer holds a poll, an unload or Reconnect
 
@@ -42,6 +44,12 @@ question was available to try it on.
 Home Assistant 2027.1 deprecates three constants the climate entity imported,
 and 2028.2 removes them. The integration no longer uses them, so the log stays
 clean and the entity keeps loading. Nothing changes in how it behaves.
+
+Changing the setpoint was checked on a BRC1H. The absence of the warning was
+checked by loading the climate entity against the development version of Home
+Assistant's constants, as 2027.1 is not out yet.
+
+No entity, option or default changes in this version.
 
 ## v3.16.2 - December 2026
 
