@@ -232,8 +232,8 @@ While the unit is off, that mode is the one the thermostat will start in: the
 entity shows, and writes, the setpoint of that mode.
 
 The slider always covers 16-32 °C, because ESPHome cannot change it at runtime.
-A setpoint outside the limits the thermostat reports is refused and logged: the
-thermostat itself would drop it without an error.
+With one setpoint or two, a value outside the limits the thermostat reports is
+refused and logged: the thermostat itself would drop it without an error.
 
 > **Behaviour change**: before this version the ESP32 entity always announced
 > two setpoints. After updating the external component it exposes only one,
@@ -252,8 +252,9 @@ most.
 Four seconds after a mode or on/off command, the component also reads the mode
 back and sends the command again if it was not applied, up to three times, with
 a warning in the log each time. A change made on the thermostat's own screen
-within those seconds is therefore overridden by the one Home Assistant asked
-for.
+before the mode is confirmed is therefore overridden by the one Home Assistant
+asked for: within four seconds of the command as a rule, and up to the last
+resend, about twelve seconds after it, when the unit does not take the mode.
 
 ## Extra entities on the madoka platform
 
