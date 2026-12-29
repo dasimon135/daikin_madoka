@@ -37,6 +37,12 @@ asked at every poll.
 Covered by the automated tests only: no unit that stays silent on that
 question was available to try it on.
 
+### No deprecation warning on Home Assistant 2027.1
+
+Home Assistant 2027.1 deprecates three constants the climate entity imported,
+and 2028.2 removes them. The integration no longer uses them, so the log stays
+clean and the entity keeps loading. Nothing changes in how it behaves.
+
 ## v3.16.2 - December 2026
 
 ### Reconnect keeps its permission to pair a new proxy
