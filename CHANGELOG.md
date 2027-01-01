@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### ESPHome: mode changes and setpoints no longer get lost
+
+Contributed by @fabioscarparo (#193), and tested on two BRC1H thermostats.
+
+- The `madoka` platform sends a request once the previous one is answered, and
+  sends it again if no answer comes. The thermostat skips some requests sent
+  back to back, so a mode change could be missing from Home Assistant with
+  nothing in the log.
+- The mode is read back four seconds after a command, which is sent again if
+  the unit did not apply it. Until the mode is confirmed, a change made on the
+  thermostat's own screen is overridden, for about twelve seconds at most.
+- A setpoint set while the unit is off, or right after a mode change as a scene
+  does, goes to the mode the unit will start in. In heating it could end up one
+  degree too low.
+- A setpoint outside the limits the thermostat reports is refused with a
+  warning in the log. The thermostat used to drop it silently.
+- The entity no longer shows `fan_only` for a moment at boot while the unit runs
+  in another mode.
+
+The resends, the refused setpoint and the `fan_only` fix were only checked
+against a simulated thermostat. `madoka_vam` keeps its previous pacing.
+
+### ESPHome: a dropped link leaves nothing behind
+
+When the Bluetooth link dropped in the middle of an answer, the ESP32 kept the
+pieces it had received. A late one could be published after the entity became
+unavailable. They are now discarded, and the end of an answer whose start never
+arrived can no longer slip into the next one.
+
+Covered by the host tests only: a link lost at that moment was not reproduced
+on a thermostat.
+
 ## v3.16.3 - December 2026
 
 ### Thermostats come back sooner after a Home Assistant restart
