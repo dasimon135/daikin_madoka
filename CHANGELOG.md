@@ -1,5 +1,56 @@
 # Changelog
 
+## v3.16.3 - December 2026
+
+### Thermostats come back sooner after a Home Assistant restart
+
+The integration now depends on Home Assistant's `bluetooth_adapters`, as the
+core Bluetooth integrations do. Home Assistant then sets up the integrations
+that provide Bluetooth proxies (ESPHome, Shelly) before this one, instead of in
+no particular order. A proxy still takes its own time to connect afterwards, so
+this narrows the window after a restart where no proxy is known yet; it does
+not close it.
+
+Checked on four BRC1H thermostats behind ESPHome proxies: over three restarts
+they were all back 51 to 89 seconds into the startup, against 148 to 168
+seconds over the two restarts before the change. How much you gain depends on
+your proxies and on what else Home Assistant loads.
+
+### A link that stops answering no longer holds a poll, an unload or Reconnect
+
+Three waits had no deadline of their own: reading the device information at
+the end of a successful poll, and closing the link on unload and on
+**Reconnect**. If the link stopped answering in the middle, the poll never
+returned and no later poll ran, or the unload never finished and blocked the
+reload behind it. Each now gives up after 20 seconds and carries on.
+
+Covered by the automated tests only: a link that hangs at that exact moment
+was not reproduced on a thermostat.
+
+### A thermostat that never answers the energy counters is asked less often
+
+Only with the energy option on. A unit without counters says so and is left
+alone. One that did not answer the question at all was asked again at every
+poll, at the cost of two ten-second timeouts and a warning each time. After
+three polls in a row without an answer, and as long as it has never answered,
+it is now asked again once an hour. A unit that has answered before is still
+asked at every poll.
+
+Covered by the automated tests only: no unit that stays silent on that
+question was available to try it on.
+
+### No deprecation warning on Home Assistant 2027.1
+
+Home Assistant 2027.1 deprecates three constants the climate entity imported,
+and 2028.2 removes them. The integration no longer uses them, so the log stays
+clean and the entity keeps loading. Nothing changes in how it behaves.
+
+Changing the setpoint was checked on a BRC1H. The absence of the warning was
+checked by loading the climate entity against the development version of Home
+Assistant's constants, as 2027.1 is not out yet.
+
+No entity, option or default changes in this version.
+
 ## v3.16.2 - December 2026
 
 ### Reconnect keeps its permission to pair a new proxy

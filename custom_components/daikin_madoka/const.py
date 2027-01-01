@@ -109,6 +109,12 @@ ENERGY_CONSUMPTION_COMMAND = 0x0120
 ENERGY_PRIVILEGE_COMMAND = 0x4112
 ENERGY_PRIVILEGE_PARAMETER = 0xFE
 ENERGY_SCAN_INTERVAL = 300
+# A unit without counters says so (an empty answer) and is left alone. One that
+# does not answer the question at all, this many polls in a row and before it
+# ever has, is asked again only after ENERGY_PROBE_RETRY_INTERVAL: each try
+# costs two ten-second timeouts inside the poll.
+ENERGY_PROBE_MAX_FAILURES = 3
+ENERGY_PROBE_RETRY_INTERVAL = 3600
 # Unit status thermistors (#162): one read is about ten round trips (0x4111
 # start, 0x0111 indoor and outdoor pages re-asked while pending, 0x4111 stop),
 # so it runs at most every THERMISTOR_SCAN_INTERVAL seconds, gives up after
@@ -143,6 +149,14 @@ ENERGY_PARAMETERS = {
 # controller that has answered a poll but still returns nothing after this
 # many tries does not publish a usable Device Information service.
 DEVICE_INFO_MAX_ATTEMPTS = 3
+# Each of those tries reads a dozen characteristics one after the other, at the
+# end of a poll that already succeeded. It gets a deadline of its own so a link
+# that stops answering halfway cannot hold that poll, and every later one.
+DEVICE_INFO_READ_TIMEOUT = 20
+# controller.stop() disconnects through the proxy, and the library first waits
+# up to 10 s for a link orphaned by a cancelled connect to close. An unload or
+# a Reconnect gives it this long, then goes on without the answer.
+STOP_TIMEOUT = 20
 # Failed polls masked by serving the last good data instead of raising: a
 # one-off BLE micro-drop should not punch holes in graphs or flip entities
 # unavailable. Kept well below UNREACHABLE_THRESHOLD so a real outage still

@@ -41,12 +41,15 @@ from .const import (
     CONF_PREFERRED_SOURCE,
     CONNECT_TIMEOUT,
     DEVICE_INFO_MAX_ATTEMPTS,
+    DEVICE_INFO_READ_TIMEOUT,
     DOMAIN,
     ENERGY_CONSUMPTION_COMMAND,
     ENERGY_PARAMETERS,
     ENERGY_PERIOD_REFRESH_MINUTE,
     ENERGY_PRIVILEGE_COMMAND,
     ENERGY_PRIVILEGE_PARAMETER,
+    ENERGY_PROBE_MAX_FAILURES,
+    ENERGY_PROBE_RETRY_INTERVAL,
     ENERGY_SCAN_INTERVAL,
     MIN_PAIR_TIMEOUT,
     PAIRING_CONNECT_TIMEOUT,
@@ -55,6 +58,7 @@ from .const import (
     POLL_TIMEOUT,
     ROUND_HEADROOM_S,
     STALE_GRACE,
+    STOP_TIMEOUT,
     THERMISTOR_MAX_AGE,
     THERMISTOR_READ_TIMEOUT,
     THERMISTOR_SCAN_INTERVAL,
@@ -147,6 +151,9 @@ class MadokaEnergyConsumption(Feature):
         self.supported: bool | None = None
         self._next_today_query = 0.0
         self._period_day: date | None = None
+        # Polls in a row that got no answer, while none ever has.
+        self._probe_failures = 0
+        self._probe_retry_at = 0.0
 
     def query_cmd_id(self) -> int:
         return ENERGY_CONSUMPTION_COMMAND
@@ -162,6 +169,7 @@ class MadokaEnergyConsumption(Feature):
         """Return whether neither energy group needs a device read."""
         return (
             self.supported is False
+            or (self.supported is None and monotonic() < self._probe_retry_at)
             or (
                 self.status is not None
                 and monotonic() < self._next_today_query
@@ -204,6 +212,42 @@ class MadokaEnergyConsumption(Feature):
                 for parameter in ENERGY_PARAMETERS.values()
                 if parameter != today_parameter
             )
+        try:
+            return await self._read(parameters, cached, today_due, periods_due, period_day)
+        except Exception:
+            self._note_unanswered_probe()
+            raise
+
+    def _note_unanswered_probe(self) -> None:
+        """Space out the question for a unit that has never answered it.
+
+        One that has answered before keeps being asked at every poll: its
+        silence is the link's, and the next poll may well get through.
+        """
+        if self.supported is not None:
+            return
+        self._probe_failures += 1
+        if self._probe_failures < ENERGY_PROBE_MAX_FAILURES:
+            return
+        self._probe_failures = 0
+        self._probe_retry_at = monotonic() + ENERGY_PROBE_RETRY_INTERVAL
+        _LOGGER.warning(
+            "Thermostat did not answer the energy counters %s polls in a row; "
+            "asking again in %s minutes",
+            ENERGY_PROBE_MAX_FAILURES,
+            ENERGY_PROBE_RETRY_INTERVAL // 60,
+        )
+
+    async def _read(
+        self,
+        parameters: list[int],
+        cached: "MadokaEnergyStatus | None",
+        today_due: bool,
+        periods_due: bool,
+        period_day: date,
+    ) -> FeatureStatus:
+        """Ask the device for `parameters` and cache what it answers."""
+        today_parameter = ENERGY_PARAMETERS["energy_today"]
         await self._send_command(
             ENERGY_PRIVILEGE_COMMAND,
             bytearray((ENERGY_PRIVILEGE_PARAMETER, 1, 1)),
@@ -1188,8 +1232,11 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
         """Force a fresh BLE connection, then refresh."""
         conn = self.controller.connection
         try:
-            await self.controller.stop()
+            async with asyncio.timeout(STOP_TIMEOUT):
+                await self.controller.stop()
         except Exception:
+            # A deadline that ran out lands here too: the flags below are
+            # reset either way, so the next poll connects afresh.
             _LOGGER.debug("Reconnect: stop failed for %s", self.address, exc_info=True)
         # stop() -> cleanup() sets the library's _closing flag, which makes the
         # next start() bail out immediately; clear it so the coordinator's poll
@@ -2335,7 +2382,8 @@ class MadokaCoordinator(DataUpdateCoordinator[dict]):
             return
         self._device_info_attempts += 1
         try:
-            await self.controller.read_info()
+            async with asyncio.timeout(DEVICE_INFO_READ_TIMEOUT):
+                await self.controller.read_info()
         except Exception:
             _LOGGER.debug(
                 "Could not read device info for %s", self.address, exc_info=True

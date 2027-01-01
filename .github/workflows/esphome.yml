@@ -21,6 +21,11 @@ on:
       - ".github/workflows/esphome.yml"
   workflow_dispatch:
 
+# The jobs only read the repository. Stated here so they never get the write
+# token this repository hands out by default.
+permissions:
+  contents: read
+
 env:
   # Pinned so an ESPHome release cannot turn an unrelated PR red. Bump
   # deliberately, with any resulting component fixes in the same PR.
@@ -83,8 +88,17 @@ jobs:
     # for a real ESP32 target. This is what proves esphome/components actually
     # compiles. Every test configuration is built because they take different
     # codegen paths (madoka dual_setpoint true/false, and madoka_vam).
-    name: esphome compile (ESP32 firmware)
+    #
+    # Built twice. madoka_base.cpp picks its logging call with
+    # `#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 11, 0)` (#179): with the
+    # pinned version alone, the branch every current ESPHome takes was never
+    # compiled here. The second version is pinned too, and bumped deliberately.
+    name: esphome compile (ESP32 firmware, ESPHome ${{ matrix.esphome }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        esphome: ["2026.8.2", "2026.12.2"]
 
     steps:
       - name: Checkout
@@ -103,14 +117,14 @@ jobs:
           path: |
             ~/.platformio
             ~/.cache/pip
-          key: platformio-${{ runner.os }}-esphome-${{ env.ESPHOME_VERSION }}
+          key: platformio-${{ runner.os }}-esphome-${{ matrix.esphome }}
           restore-keys: |
             platformio-${{ runner.os }}-esphome-
 
       - name: Install ESPHome
         run: |
           python -m pip install --upgrade pip
-          pip install "esphome==${ESPHOME_VERSION}"
+          pip install "esphome==${{ matrix.esphome }}"
 
       - name: Compile firmware for every test configuration
         run: |

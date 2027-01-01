@@ -10,12 +10,12 @@
   ],
   "codeowners": ["@dasimon135", "@andreaippo"],
   "config_flow": true,
-  "dependencies": ["bluetooth", "frontend", "http"],
+  "dependencies": ["bluetooth", "bluetooth_adapters", "frontend", "http"],
   "documentation": "https://github.com/dasimon135/daikin_madoka",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/dasimon135/daikin_madoka/issues",
   "loggers": ["pymadoka"],
   "requirements": ["pymadoka-ng==0.7.1"],
-  "version": "3.16.2"
+  "version": "3.16.3"
 }

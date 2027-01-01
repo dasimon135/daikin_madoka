@@ -1,5 +1,6 @@
 """Tests for the climate entity: mode/fan mappings, setpoints, power."""
 
+import importlib.util
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -21,10 +22,8 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.climate import const as climate_const
 from homeassistant.components.climate.const import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
@@ -34,7 +33,11 @@ from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
+from custom_components.daikin_madoka import climate as climate_module
 from custom_components.daikin_madoka.climate import (
+    ATTR_HVAC_MODE,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     DAIKIN_TO_HA_MODE,
     HA_MODE_TO_DAIKIN,
     DaikinMadokaClimate,
@@ -1106,3 +1109,21 @@ async def test_write_pushes_the_new_state_before_the_confirming_poll(
     await entity.async_turn_off()
 
     assert order[:2] == ["push", "boost"]
+
+
+def test_climate_loads_without_the_deprecated_service_constants(monkeypatch):
+    """Home Assistant 2027.1 deprecates these names and 2028.2 removes them."""
+    for name in ("ATTR_HVAC_MODE", "ATTR_TARGET_TEMP_HIGH", "ATTR_TARGET_TEMP_LOW"):
+        monkeypatch.delattr(climate_const, name, raising=False)
+
+    # A second copy of the module, so the one the other tests use is untouched.
+    spec = importlib.util.spec_from_file_location(
+        "custom_components.daikin_madoka._climate_probe", climate_module.__file__
+    )
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+
+    # The keys climate.set_temperature passes to the entity.
+    assert probe.ATTR_HVAC_MODE == "hvac_mode"
+    assert probe.ATTR_TARGET_TEMP_HIGH == "target_temp_high"
+    assert probe.ATTR_TARGET_TEMP_LOW == "target_temp_low"
