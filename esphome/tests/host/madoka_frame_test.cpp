@@ -8,10 +8,13 @@
 
 #include "madoka_base/madoka_frame.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
 
+using esphome::madoka_base::ChunkAssembler;
+using esphome::madoka_base::ChunkResult;
 using esphome::madoka_base::decode_flag;
 using esphome::madoka_base::decode_limit;
 using esphome::madoka_base::decode_outdoor_temperature;
@@ -70,6 +73,22 @@ static std::vector<uint8_t> frame(uint16_t function_id, std::vector<uint8_t> arg
   // and AddressSanitizer reports it.
   f.shrink_to_fit();
   return f;
+}
+
+// The notifications that carry a frame: a chunk id, then up to 19 bytes.
+static std::vector<std::vector<uint8_t>> chunks(const std::vector<uint8_t> &f) {
+  std::vector<std::vector<uint8_t>> out;
+  for (size_t i = 0; i * 19 < f.size(); i++) {
+    std::vector<uint8_t> c{(uint8_t) i};
+    c.insert(c.end(), f.begin() + i * 19, f.begin() + std::min(f.size(), (i + 1) * 19));
+    out.push_back(c);
+  }
+  return out;
+}
+
+// A frame of `size` bytes whose arguments are all `fill`.
+static std::vector<uint8_t> filled(size_t size, uint8_t fill) {
+  return frame(0x0100, std::vector<uint8_t>(size - FRAME_HEADER_SIZE, fill));
 }
 
 int main() {
@@ -246,6 +265,89 @@ int main() {
     CHECK(setpoint_allowed(5, -1, 32));
     CHECK(setpoint_allowed(40, 20, -1));
     CHECK(setpoint_allowed(21, -1, -1));
+  }
+
+  // Reassembly of the notifications into a frame.
+  // A frame that fits in one notification.
+  {
+    ChunkAssembler a;
+    auto f = filled(12, 0xAA);
+    CHECK(a.feed(chunks(f)[0]) == ChunkResult::FRAME);
+    CHECK(a.frame() == f);
+    CHECK(!a.dropped_partial());
+  }
+  // A frame over three notifications, the last two swapped on the way.
+  {
+    ChunkAssembler a;
+    auto f = filled(50, 0xAA);
+    auto c = chunks(f);
+    CHECK(c.size() == 3);
+    CHECK(a.feed(c[0]) == ChunkResult::WAITING);
+    CHECK(a.feed(c[2]) == ChunkResult::GAP);
+    CHECK(a.feed(c[1]) == ChunkResult::FRAME);
+    CHECK(a.frame() == f);
+  }
+  // A chunk id alone, and a chunk seen twice.
+  {
+    ChunkAssembler a;
+    auto c = chunks(filled(50, 0xAA));
+    CHECK(a.feed({0x00}) == ChunkResult::TOO_SHORT);
+    CHECK(a.feed(c[0]) == ChunkResult::WAITING);
+    CHECK(a.feed(c[1]) == ChunkResult::WAITING);
+    CHECK(a.feed(c[1]) == ChunkResult::DUPLICATE);
+    CHECK(a.feed(c[2]) == ChunkResult::FRAME);
+  }
+  // A first chunk while another message is being rebuilt starts over.
+  {
+    ChunkAssembler a;
+    auto old = chunks(filled(30, 0xAA));
+    auto f = filled(30, 0xBB);
+    auto c = chunks(f);
+    CHECK(a.feed(old[0]) == ChunkResult::WAITING);
+    CHECK(a.feed(c[0]) == ChunkResult::WAITING);
+    CHECK(a.dropped_partial());
+    CHECK(a.feed(c[1]) == ChunkResult::FRAME);
+    CHECK(!a.dropped_partial());
+    CHECK(a.frame() == f);
+  }
+  // The end of an answer whose start never arrived is not kept: stored, it
+  // would complete the next message of the same length with its own bytes.
+  {
+    ChunkAssembler a;
+    auto old = chunks(filled(30, 0xAA));
+    auto f = filled(30, 0xBB);
+    auto c = chunks(f);
+    CHECK(a.feed(old[1]) == ChunkResult::ORPHAN);
+    CHECK(a.feed(c[0]) == ChunkResult::WAITING);
+    CHECK(a.feed(c[1]) == ChunkResult::FRAME);
+    CHECK(a.frame() == f);
+  }
+  // A whole frame in one notification also ends the message before it.
+  {
+    ChunkAssembler a;
+    auto old = chunks(filled(30, 0xAA));
+    auto f = filled(12, 0xBB);
+    CHECK(a.feed(old[0]) == ChunkResult::WAITING);
+    CHECK(a.feed(chunks(f)[0]) == ChunkResult::FRAME);
+    CHECK(a.dropped_partial());
+    CHECK(a.frame() == f);
+    CHECK(a.feed(old[1]) == ChunkResult::ORPHAN);
+  }
+  // After a disconnection the next message starts from nothing: no chunk of
+  // the interrupted one is left, and nothing is reported as thrown away.
+  {
+    ChunkAssembler a;
+    auto old = chunks(filled(50, 0xAA));
+    auto f = filled(30, 0xBB);
+    auto c = chunks(f);
+    CHECK(a.feed(old[0]) == ChunkResult::WAITING);
+    CHECK(a.feed(old[1]) == ChunkResult::WAITING);
+    a.reset();
+    CHECK(a.feed(old[2]) == ChunkResult::ORPHAN);
+    CHECK(a.feed(c[0]) == ChunkResult::WAITING);
+    CHECK(!a.dropped_partial());
+    CHECK(a.feed(c[1]) == ChunkResult::FRAME);
+    CHECK(a.frame() == f);
   }
 
   if (failures != 0) {

@@ -67,7 +67,6 @@ static const espbt::ESPBTUUID NOTIFY_CHARACTERISTIC_UUID =
 static const espbt::ESPBTUUID WWR_CHARACTERISTIC_UUID =
     espbt::ESPBTUUID::from_raw("2141e112-213a-11e6-b67b-9e71128cae77");
 
-bool validate_buffer(const std::vector<uint8_t> &buffer);
 
 /// Everything the BRC1H protocol does that does not depend on what is wired
 /// behind it: the GATT plumbing, the 20-byte chunking, the poll loop, and the
@@ -81,7 +80,7 @@ class MadokaBase : public climate::Climate, public esphome::ble_client::BLEClien
  protected:
   bool should_update_ = false;
   std::queue<std::vector<uint8_t>> received_chunks_ = {};
-  std::map<uint8_t, std::vector<uint8_t>> pending_chunks_ = {};
+  ChunkAssembler assembler_;
   uint16_t notify_handle_{0};
   uint16_t wwr_handle_{0};
   SemaphoreHandle_t receive_semaphore_ = nullptr;

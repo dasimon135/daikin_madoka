@@ -118,6 +118,13 @@ void MadokaBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
       this->notify_requested_ = false;
       this->requests_.clear();
       this->in_flight_.reset();
+      // What the link was still carrying belongs to it: a notification not
+      // processed yet would be published after the entity went unavailable,
+      // and half a message would wait for an end that will not come.
+      xSemaphoreTake(this->receive_semaphore_, portMAX_DELAY);
+      this->received_chunks_ = {};
+      xSemaphoreGive(this->receive_semaphore_);
+      this->assembler_.reset();
       this->current_temperature = NAN;
       this->on_disconnect_();
       this->publish_state();
@@ -210,8 +217,6 @@ void MadokaBase::reset_filter() {
   this->should_update_ = true;
 }
 
-bool validate_buffer(const std::vector<uint8_t> &buffer) { return buffer[0] == buffer.size(); }
-
 void MadokaBase::dispatch_frame_(const std::vector<uint8_t> &msg) {
   if (msg.size() < FRAME_HEADER_SIZE) {
     char hex[format_hex_pretty_size(FRAME_HEADER_SIZE)];
@@ -248,41 +253,29 @@ void MadokaBase::for_each_argument_(const std::vector<uint8_t> &msg,
 }
 
 void MadokaBase::process_incoming_chunk_(std::vector<uint8_t> chk) {
-  if (chk.size() < 2) {
-    ESP_LOGI(this->tag_(), "Chunk discarded: invalid length.");
-    return;
+  const ChunkResult result = this->assembler_.feed(chk);
+  if (this->assembler_.dropped_partial()) {
+    ESP_LOGW(this->tag_(), "New message detected, clearing incomplete buffer (chunk_id=0).");
   }
-  uint8_t chunk_id = chk[0];
-  std::vector<uint8_t> stripped{chk.begin() + 1, chk.end()};
-  if (chunk_id == 0 && validate_buffer(stripped)) {
-    this->dispatch_frame_(stripped);
-    return;
-  }
-  if (this->pending_chunks_.count(chunk_id)) {
-    if (chunk_id == 0) {
-      ESP_LOGW(this->tag_(), "New message detected, clearing incomplete buffer (chunk_id=0).");
-      this->pending_chunks_.clear();
-    } else {
+  switch (result) {
+    case ChunkResult::FRAME:
+      this->dispatch_frame_(this->assembler_.frame());
+      break;
+    case ChunkResult::TOO_SHORT:
+      ESP_LOGI(this->tag_(), "Chunk discarded: invalid length.");
+      break;
+    case ChunkResult::DUPLICATE:
       ESP_LOGE(this->tag_(), "Another packet with the same chunk ID is already in the buffer.");
-      ESP_LOGD(this->tag_(), "Chunk ID: %d.", chunk_id);
-      return;
-    }
-  }
-  this->pending_chunks_[chunk_id] = chk;
-
-  if (this->pending_chunks_.size() != this->pending_chunks_.rbegin()->first + 1) {
-    ESP_LOGW(this->tag_(), "Buffer is missing packets");
-    return;
-  }
-
-  std::vector<uint8_t> msg;
-  int lim = this->pending_chunks_.size();
-  for (int i = 0; i < lim; i++) {
-    msg.insert(msg.end(), this->pending_chunks_[i].begin() + 1, this->pending_chunks_[i].end());
-  }
-  if (validate_buffer(msg)) {
-    this->pending_chunks_.clear();
-    this->dispatch_frame_(msg);
+      ESP_LOGD(this->tag_(), "Chunk ID: %d.", chk[0]);
+      break;
+    case ChunkResult::GAP:
+      ESP_LOGW(this->tag_(), "Buffer is missing packets");
+      break;
+    case ChunkResult::ORPHAN:
+      ESP_LOGD(this->tag_(), "Chunk %d discarded: no message is being rebuilt.", chk[0]);
+      break;
+    case ChunkResult::WAITING:
+      break;
   }
 }
 

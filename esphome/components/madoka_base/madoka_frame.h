@@ -7,6 +7,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <utility>
 #include <vector>
 
 namespace esphome {
@@ -150,6 +152,72 @@ inline bool setpoint_allowed(int celsius, int lower, int upper) {
 inline uint16_t frame_function_id(const std::vector<uint8_t> &frame) {
   return static_cast<uint16_t>(frame[2] << 8 | frame[3]);
 }
+
+/// What feeding one notification to a ChunkAssembler did.
+enum class ChunkResult : uint8_t {
+  FRAME,      ///< a message is complete: read it with frame()
+  WAITING,    ///< stored, the message is not complete yet
+  TOO_SHORT,  ///< nothing behind the chunk id, discarded
+  DUPLICATE,  ///< a chunk with this id is already stored, discarded
+  GAP,        ///< stored, but an earlier chunk has not arrived
+  ORPHAN,     ///< not a first chunk and no message is being rebuilt, discarded
+};
+
+/// Rebuilds a message from the notifications that carry it. Each one is a
+/// 1-byte chunk id, counted from 0, followed by up to 19 bytes of the message,
+/// whose own first byte is its total length.
+class ChunkAssembler {
+ public:
+  ChunkResult feed(const std::vector<uint8_t> &chk) {
+    this->dropped_partial_ = false;
+    if (chk.size() < 2) {
+      return ChunkResult::TOO_SHORT;
+    }
+    const uint8_t chunk_id = chk[0];
+    if (chunk_id == 0) {
+      // Only chunk 0 opens a message: whatever was being rebuilt will never be
+      // completed, and its chunks must not end up in this one.
+      this->dropped_partial_ = !this->pending_.empty();
+      this->pending_.clear();
+    } else if (this->pending_.empty()) {
+      return ChunkResult::ORPHAN;
+    } else if (this->pending_.count(chunk_id)) {
+      return ChunkResult::DUPLICATE;
+    }
+    this->pending_[chunk_id] = chk;
+    if (this->pending_.size() != (size_t) this->pending_.rbegin()->first + 1) {
+      return ChunkResult::GAP;
+    }
+    std::vector<uint8_t> msg;
+    for (const auto &entry : this->pending_) {
+      msg.insert(msg.end(), entry.second.begin() + 1, entry.second.end());
+    }
+    if (msg[0] != msg.size()) {
+      return ChunkResult::WAITING;
+    }
+    this->pending_.clear();
+    this->frame_ = std::move(msg);
+    return ChunkResult::FRAME;
+  }
+
+  /// Forget the message being rebuilt: the link dropped, the rest of it will
+  /// not come.
+  void reset() {
+    this->pending_.clear();
+    this->dropped_partial_ = false;
+  }
+
+  /// The message the last feed() completed.
+  const std::vector<uint8_t> &frame() const { return this->frame_; }
+
+  /// True when the last feed() threw away a message that was never completed.
+  bool dropped_partial() const { return this->dropped_partial_; }
+
+ protected:
+  std::map<uint8_t, std::vector<uint8_t>> pending_;
+  std::vector<uint8_t> frame_;
+  bool dropped_partial_{false};
+};
 
 }  // namespace madoka_base
 }  // namespace esphome
