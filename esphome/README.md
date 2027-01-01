@@ -38,7 +38,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1        # replace with the latest tag
+      ref: v3.16.3        # replace with the latest tag
       path: esphome/components
     components: [madoka, madoka_base]
 ```
@@ -102,7 +102,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1        # replace with the latest tag
+      ref: v3.16.3        # replace with the latest tag
       path: esphome/components
     components: [madoka, madoka_base]
 
@@ -198,6 +198,36 @@ without the other.
   connection fails with `AuthenticationCanceled`, often with no prompt appearing
   on the thermostat screen at all.
 
+### A new code at every reconnect
+
+If the thermostat works once, then shows a new 6-digit code at the next
+reconnect and stays unavailable until someone confirms it, the cause is likely
+a bug in ESP-IDF 5.5.6 and 6.1.1: the ESP32 loses the pairing key while it runs
+([#145](https://github.com/dasimon135/daikin_madoka/issues/145),
+[espressif/esp-idf#19303](https://github.com/espressif/esp-idf/issues/19303)).
+A reboot can bring the link back until the next time.
+
+What to do depends on where you build:
+
+- **ESPHome 2026.12.0 or later**, with its default ESP-IDF toolchain: nothing to
+  add, ESPHome works around the bug.
+- **ESPHome 2026.11.x on Linux or macOS**, which includes the ESPHome Device
+  Builder app in Home Assistant: nothing to add either.
+- **ESPHome 2026.11.x on Windows, ESPHome 2026.10.x, or any build through the
+  PlatformIO toolchain**: update to 2026.12.0 with the default toolchain, or pin
+  an ESP-IDF without the bug.
+
+```yaml
+esp32:
+  framework:
+    type: esp-idf
+    version: 5.5.5
+```
+
+After rebuilding, confirm the code once more on the thermostat if it shows one.
+[docs/esphome-proxy.md](../docs/esphome-proxy.md) has the same note for
+Bluetooth proxies.
+
 ## Single or dual setpoint (`dual_setpoint`)
 
 The BRC1H runs either with one setpoint or with a heating/cooling **range**
@@ -271,7 +301,7 @@ Every `climate: - platform: madoka` block can expose auxiliary entities:
   and 33-37 °C (cooling), and a value outside the limits the thermostat itself
   reports is refused and logged
 - `firmware_version` — diagnostic text sensor for the version read from the controller
-- `eye_brightness` — number (0-19) setting the front LED brightness
+- `eye_brightness` — number (0-19) setting the brightness of the status ring
 - `reset_filter` — button acknowledging the filter alert and resetting its timer
 
 `setback` and `defrost` are unknown while the thermostat is disconnected, and
@@ -299,7 +329,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1        # replace with the latest tag
+      ref: v3.16.3        # replace with the latest tag
       path: esphome/components
     components: [madoka_vam, madoka_base]
 
