@@ -17,7 +17,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1        # replace with the latest tag
+      ref: v3.16.3        # replace with the latest tag
       path: esphome/components
     components: [madoka, madoka_base]
 ```
@@ -67,7 +67,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1        # replace with the latest tag
+      ref: v3.16.3        # replace with the latest tag
       path: esphome/components
     components: [madoka, madoka_base]
 

@@ -114,7 +114,8 @@ One device per thermostat, carrying:
   the log and stops asking, and the sensors stay empty while everything else
   carries on;
 - a **filter alert**, and a **button to clear it** once you have cleaned the filter;
-- **screen brightness**, 0 to 19.
+- **screen brightness**, **screen contrast** and **status ring brightness**,
+  0 to 19 each.
 
 Four more sit under the device's diagnostics, because you only need them when
 something is wrong:
@@ -295,7 +296,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1
+      ref: v3.16.3       # replace with latest tag
       path: esphome/components
     components: [madoka, madoka_base]
 
@@ -375,7 +376,7 @@ Add any of these under your `climate: - platform: madoka` block:
     firmware_version:
       name: "Firmware"
     eye_brightness:
-      name: "Display Brightness"
+      name: "Status Ring Brightness"
     reset_filter:
       name: "Reset Filter"
 ```
@@ -422,7 +423,7 @@ Each thermostat creates:
 - `binary_sensor.*_defrost` — on while the indoor unit defrosts or hot-starts (optional)
 - `number.*_setback_heating_setpoint`, `number.*_setback_cooling_setpoint` — setback temperatures (optional)
 - `text_sensor.*_firmware_version` — firmware version (optional)
-- `number.*_eye_brightness` — display LED brightness 0–19 (optional)
+- `number.*_eye_brightness` — status ring brightness 0–19 (optional)
 - `button.*_reset_filter` — reset filter timer (optional)
 
 ### Ventilation units (VAM / HRV) — `madoka_vam` platform
@@ -443,7 +444,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1       # replace with latest tag
+      ref: v3.16.3       # replace with latest tag
       path: esphome/components
     components: [madoka_vam, madoka_base]
 
@@ -483,7 +484,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/dasimon135/daikin_madoka
-      ref: v3.12.1       # replace with latest tag
+      ref: v3.16.3       # replace with latest tag
       path: esphome/components
     components: [madoka, madoka_base]
 ```
@@ -667,13 +668,19 @@ nothing has therefore always got two possible readings: the command was wrong,
 or the controller declined it. The acknowledgement alone never tells them
 apart.
 
-One case is confirmed. On **firmware 01.10.03**, the LED ring intensity and the
-screen brightness cannot be changed at all: the official Daikin app moves the
-same sliders with no effect either, and the controller's own installer menu
-shows both entries crossed out
-([#76](https://github.com/dasimon135/daikin_madoka/issues/76)). Screen contrast
-still responds on that firmware. There is nothing to fix here — the write is
-sent, and the unit refuses it.
+The display settings are an example, seen on one unit. In August 2026, on **firmware
+01.10.03**, the status ring did not react to its slider, here or in the
+official Daikin app, and the app's screen brightness slider did nothing either
+([#76](https://github.com/dasimon135/daikin_madoka/issues/76)). In December
+2026 both worked on that thermostat, with one catch
+([#74](https://github.com/dasimon135/daikin_madoka/issues/74)): after the
+screen brightness has been set to 0, moving it again does nothing until the
+status ring brightness is changed. It then works from 1 to 19. What changed in
+between is not known.
+
+Each of these sliders sends its own value and nothing else, so the link between
+the two is most likely in the thermostat. If the screen brightness stops
+responding, move the status ring slider once, and avoid 0.
 
 **The interface cannot tell you whether a setting took effect.** After every
 write this integration re-reads the controller rather than trusting the
@@ -682,9 +689,9 @@ stores a value in its register without acting on it reports that value back,
 and the entity keeps showing it. Judge these settings by the hardware, not by
 Home Assistant.
 
-Note also that the LED intensity is exposed on the protocol's own **0-19**
-scale, while the Daikin app presents 0-100. The two numbers describe the same
-setting and will not match.
+Note also that these levels are exposed on the protocol's own **0-19**
+scale, while the Daikin app presents 0-100. The numbers describe the same
+settings and will not match.
 
 ### Protocol-level behaviour lives upstream
 
