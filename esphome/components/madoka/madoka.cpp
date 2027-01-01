@@ -29,6 +29,14 @@ static const uint16_t CMD_SET_FAN_SPEED = 0x4050;
 static const uint16_t CMD_GET_SETBACK = 0x0021;
 static const uint16_t CMD_SET_SETBACK = 0x4021;
 
+// Operation mode of a heating unit (function 0x0030, argument 0x20).
+static const uint8_t OPERATION_MODE_HEAT = 4;
+
+// How long after a mode write it is read back. The poll that follows a write
+// immediately can still report the previous state.
+static const uint32_t MODE_CHECK_DELAY_MS = 4000;
+static const uint8_t MODE_MAX_RESENDS = 3;
+
 void MadokaEyeBrightnessNumber::control(float value) {
   int level = static_cast<int>(value + 0.5f);
   if (level < 0) {
@@ -76,6 +84,13 @@ void Madoka::query_appliance_state_() {
 }
 
 void Madoka::on_disconnect_() {
+  // The unit may be driven from its own screen while the link is down: start
+  // over from what it reports, and do not chase a mode asked for before.
+  this->device_mode_read_ = false;
+  this->mode_resolved_ = false;
+  this->requested_mode_.reset();
+  this->mode_check_due_ = false;
+  this->cancel_timeout("mode_check");
   // A VAM has no setpoint, so clearing it is the thermostat's business rather
   // than the base's.
   this->target_temperature = NAN;
@@ -89,54 +104,106 @@ void Madoka::on_disconnect_() {
   }
 }
 
+void Madoka::send_mode_(ClimateMode mode) {
+  uint8_t mode_out = 255, status_out = 0;
+  switch (mode) {
+    case climate::CLIMATE_MODE_OFF:
+      status_out = 0;
+      break;
+    case climate::CLIMATE_MODE_HEAT_COOL:
+      status_out = 1;
+      mode_out = 2;
+      break;
+    case climate::CLIMATE_MODE_COOL:
+      status_out = 1;
+      mode_out = 3;
+      break;
+    case climate::CLIMATE_MODE_HEAT:
+      status_out = 1;
+      mode_out = 4;
+      break;
+    case climate::CLIMATE_MODE_FAN_ONLY:
+      status_out = 1;
+      mode_out = 0;
+      break;
+    case climate::CLIMATE_MODE_DRY:
+      status_out = 1;
+      mode_out = 1;
+      break;
+    default:
+      ESP_LOGW(TAG, "Unsupported mode: %d", mode);
+      break;
+  }
+  ESP_LOGD(TAG, "status: %d, mode: %d", status_out, mode_out);
+  if (mode_out != 255) {
+    this->query_(CMD_SET_OPERATION_MODE, std::vector<uint8_t>{0x20, 0x01, (uint8_t) mode_out}, 600);
+  }
+  this->query_(CMD_SET_SETTING_STATUS, std::vector<uint8_t>{0x20, 0x01, (uint8_t) status_out}, 200);
+}
+
+void Madoka::schedule_mode_check_() {
+  this->set_timeout("mode_check", MODE_CHECK_DELAY_MS, [this]() {
+    this->mode_check_due_ = true;
+    this->update();
+  });
+}
+
+void Madoka::check_requested_mode_() {
+  if (!this->mode_check_due_ || !this->requested_mode_.has_value()) {
+    return;
+  }
+  this->mode_check_due_ = false;
+  const ClimateMode requested = *this->requested_mode_;
+  if (this->mode == requested) {
+    this->requested_mode_.reset();
+    return;
+  }
+  if (this->mode_resends_ >= MODE_MAX_RESENDS) {
+    ESP_LOGW(TAG, "Mode %s still not applied after %u resends, giving up",
+             LOG_STR_ARG(climate_mode_to_string(requested)), this->mode_resends_);
+    this->requested_mode_.reset();
+    return;
+  }
+  this->mode_resends_++;
+  ESP_LOGW(TAG, "Mode %s not applied, sending it again (%u/%u)", LOG_STR_ARG(climate_mode_to_string(requested)),
+           this->mode_resends_, MODE_MAX_RESENDS);
+  this->send_mode_(requested);
+  this->schedule_mode_check_();
+  this->should_update_ = true;
+}
+
+void Madoka::write_setpoints_(float cooling, float heating) {
+  // The unit applies the pair as a whole and drops it without a word when
+  // either register is outside its own limits. The slider cannot follow them
+  // (ESPHome traits are fixed), so refuse here and say why.
+  if (!setpoint_allowed((int) std::lround(cooling), this->cooling_lower_, this->cooling_upper_) ||
+      !setpoint_allowed((int) std::lround(heating), this->heating_lower_, this->heating_upper_)) {
+    ESP_LOGW(TAG, "Setpoint refused: cooling %.0f C (unit accepts %d to %d), heating %.0f C (unit accepts %d to %d)",
+             cooling, this->cooling_lower_, this->cooling_upper_, heating, this->heating_lower_, this->heating_upper_);
+    return;
+  }
+  uint16_t target_cooling = cooling * 128;
+  uint16_t target_heating = heating * 128;
+  this->query_(
+      CMD_SET_SETPOINT,
+      std::vector<uint8_t>{0x20, 0x02, (uint8_t) ((target_cooling >> 8) & 0xFF), (uint8_t) (target_cooling & 0xFF),
+                           0x21, 0x02, (uint8_t) ((target_heating >> 8) & 0xFF), (uint8_t) (target_heating & 0xFF)},
+      400);
+}
+
 void Madoka::control(const ClimateCall &call) {
   if (this->node_state != espbt::ClientState::ESTABLISHED)
     return;
   if (call.get_mode().has_value()) {
-    ClimateMode mode = *call.get_mode();
-    uint8_t mode_out = 255, status_out = 0;
-    switch (mode) {
-      case climate::CLIMATE_MODE_OFF:
-        status_out = 0;
-        break;
-      case climate::CLIMATE_MODE_HEAT_COOL:
-        status_out = 1;
-        mode_out = 2;
-        break;
-      case climate::CLIMATE_MODE_COOL:
-        status_out = 1;
-        mode_out = 3;
-        break;
-      case climate::CLIMATE_MODE_HEAT:
-        status_out = 1;
-        mode_out = 4;
-        break;
-      case climate::CLIMATE_MODE_FAN_ONLY:
-        status_out = 1;
-        mode_out = 0;
-        break;
-      case climate::CLIMATE_MODE_DRY:
-        status_out = 1;
-        mode_out = 1;
-        break;
-      default:
-        ESP_LOGW(TAG, "Unsupported mode: %d", mode);
-        break;
-    }
-    ESP_LOGD(TAG, "status: %d, mode: %d", status_out, mode_out);
-    if (mode_out != 255) {
-      this->query_(CMD_SET_OPERATION_MODE, std::vector<uint8_t>{0x20, 0x01, (uint8_t) mode_out}, 600);
-    }
-    this->query_(CMD_SET_SETTING_STATUS, std::vector<uint8_t>{0x20, 0x01, (uint8_t) status_out}, 200);
+    this->requested_mode_ = *call.get_mode();
+    this->mode_resends_ = 0;
+    this->mode_check_due_ = false;
+    this->send_mode_(*call.get_mode());
+    this->schedule_mode_check_();
   }
   if (this->dual_setpoint_ && call.get_target_temperature_low().has_value() &&
       call.get_target_temperature_high().has_value()) {
-    uint16_t target_low = *call.get_target_temperature_low() * 128;
-    uint16_t target_high = *call.get_target_temperature_high() * 128;
-    this->query_(CMD_SET_SETPOINT,
-                 std::vector<uint8_t>{0x20, 0x02, (uint8_t) ((target_high >> 8) & 0xFF), (uint8_t) (target_high & 0xFF),
-                                      0x21, 0x02, (uint8_t) ((target_low >> 8) & 0xFF), (uint8_t) (target_low & 0xFF)},
-                 400);
+    this->write_setpoints_(*call.get_target_temperature_high(), *call.get_target_temperature_low());
   }
   if (!this->dual_setpoint_ && call.get_target_temperature().has_value()) {
     float target = *call.get_target_temperature();
@@ -162,21 +229,23 @@ void Madoka::control(const ClimateCall &call) {
     float differential = (float) this->min_differential_;
     float cooling = target;
     float heating = target;
-    // A single call can carry both a mode and a setpoint; the mode being asked
-    // for is the one the pair has to suit.
-    ClimateMode effective_mode = call.get_mode().value_or(this->mode);
-    if (effective_mode == climate::CLIMATE_MODE_HEAT) {
+    // The mode being asked for is the one the pair has to suit, whether this
+    // call carries it or an earlier one did and it has not been read back yet:
+    // Home Assistant restores a scene with two calls, the mode then the
+    // setpoint. Otherwise it is the unit's own mode, which it keeps while off:
+    // going by the climate mode, a target set while off always landed on the
+    // cooling register, and a unit then started in heating showed it a
+    // differential too low.
+    ClimateMode effective_mode = this->requested_mode_.value_or(climate::CLIMATE_MODE_OFF);
+    const bool heating_active = effective_mode == climate::CLIMATE_MODE_OFF
+                                    ? this->device_heating_()
+                                    : effective_mode == climate::CLIMATE_MODE_HEAT;
+    if (heating_active) {
       cooling = target + differential;
     } else {
       heating = target - differential;
     }
-    uint16_t target_cooling = cooling * 128;
-    uint16_t target_heating = heating * 128;
-    this->query_(
-        CMD_SET_SETPOINT,
-        std::vector<uint8_t>{0x20, 0x02, (uint8_t) ((target_cooling >> 8) & 0xFF), (uint8_t) (target_cooling & 0xFF),
-                             0x21, 0x02, (uint8_t) ((target_heating >> 8) & 0xFF), (uint8_t) (target_heating & 0xFF)},
-        400);
+    this->write_setpoints_(cooling, heating);
   }
   if (call.get_fan_mode().has_value()) {
     uint8_t fan_mode = call.get_fan_mode().value();
@@ -233,29 +302,39 @@ void Madoka::parse_cb_(std::vector<uint8_t> msg) {
   }
   switch (function_id) {
     case CMD_GET_SETTING_STATUS:
-    case CMD_GET_OPERATION_MODE:
-      // ESP_LOGI(TAG, "status: %d, mode: %d", this->cur_status_.status, this->cur_status_.mode);
-      if (this->cur_status_.status) {
-        switch (this->cur_status_.mode) {
-          case 0:
-            this->mode = climate::CLIMATE_MODE_FAN_ONLY;
-            break;
-          case 1:
-            this->mode = climate::CLIMATE_MODE_DRY;
-            break;
-          case 2:
-            this->mode = climate::CLIMATE_MODE_HEAT_COOL;
-            break;
-          case 3:
-            this->mode = climate::CLIMATE_MODE_COOL;
-            break;
-          case 4:
-            this->mode = climate::CLIMATE_MODE_HEAT;
-            break;
-        }
-      } else {
+      // "On" says nothing about the mode, and the one on record is the previous
+      // poll's (or none at all after a boot). Publishing it showed a mode the
+      // unit was not in until the operation mode frame arrived right after.
+      if (!this->cur_status_.status) {
         this->mode = climate::CLIMATE_MODE_OFF;
+        this->mode_resolved_ = true;
+        this->check_requested_mode_();
       }
+      break;
+    case CMD_GET_OPERATION_MODE:
+      this->device_mode_read_ = true;
+      if (!this->cur_status_.status) {
+        break;
+      }
+      switch (this->cur_status_.mode) {
+        case 0:
+          this->mode = climate::CLIMATE_MODE_FAN_ONLY;
+          break;
+        case 1:
+          this->mode = climate::CLIMATE_MODE_DRY;
+          break;
+        case 2:
+          this->mode = climate::CLIMATE_MODE_HEAT_COOL;
+          break;
+        case 3:
+          this->mode = climate::CLIMATE_MODE_COOL;
+          break;
+        case OPERATION_MODE_HEAT:
+          this->mode = climate::CLIMATE_MODE_HEAT;
+          break;
+      }
+      this->mode_resolved_ = true;
+      this->check_requested_mode_();
       break;
     case CMD_GET_SETPOINT:
       this->for_each_argument_(msg, [this](const FrameArgument &arg) {
@@ -279,6 +358,20 @@ void Madoka::parse_cb_(std::vector<uint8_t> msg) {
               this->min_differential_ = arg.value[0];
               ESP_LOGD(TAG, "Minimum setpoint differential: %u", this->min_differential_);
             }
+            break;
+          // Limits of each register, same encoding as the setpoints. Zero is
+          // "not reported", as in pymadoka-ng.
+          case 0xA2:
+            this->cooling_lower_ = decode_limit(arg);
+            break;
+          case 0xA3:
+            this->heating_lower_ = decode_limit(arg);
+            break;
+          case 0xB2:
+            this->cooling_upper_ = decode_limit(arg);
+            break;
+          case 0xB3:
+            this->heating_upper_ = decode_limit(arg);
             break;
         }
       });
@@ -401,7 +494,9 @@ void Madoka::parse_cb_(std::vector<uint8_t> msg) {
   }
 
   this->apply_setpoints_();
-  this->publish_state();
+  if (this->mode_resolved_) {
+    this->publish_state();
+  }
 }
 
 void Madoka::apply_setpoints_() {
@@ -418,11 +513,16 @@ void Madoka::apply_setpoints_() {
     this->target_temperature_low = this->heating_setpoint_;
     return;
   }
-  // Single setpoint: report the register the active mode drives. Heating uses
-  // 0x21, everything else (cool, dry, fan, auto and off) uses 0x20, the same
-  // rule the native integration applies in its target_temperature property.
-  this->target_temperature =
-      this->mode == climate::CLIMATE_MODE_HEAT ? this->heating_setpoint_ : this->cooling_setpoint_;
+  // Single setpoint: report the register the unit's mode drives. Heating uses
+  // 0x21, everything else (cool, dry, fan and auto) uses 0x20, the same rule
+  // the native integration applies in its target_temperature property. It is
+  // the unit's mode and not the climate one so that, while off, the entity
+  // shows the register a write would move.
+  this->target_temperature = this->device_heating_() ? this->heating_setpoint_ : this->cooling_setpoint_;
+}
+
+bool Madoka::device_heating_() const {
+  return this->device_mode_read_ && this->cur_status_.mode == OPERATION_MODE_HEAT;
 }
 
 }  // namespace madoka

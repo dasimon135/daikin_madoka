@@ -128,6 +128,24 @@ inline bool setback_allowed(int celsius, int lower, int upper) {
   return celsius >= lower && celsius <= upper;
 }
 
+/// A setpoint limit in whole degrees (1/128 C, big-endian, like the setpoints),
+/// or -1 when the unit does not report it: an empty argument, or zero.
+inline int decode_limit(const FrameArgument &arg) {
+  if (arg.len < 2 || arg.u16() == 0) {
+    return -1;
+  }
+  return (arg.u16() + 64) / 128;
+}
+
+/// Whether a setpoint sits inside the limits the unit reported (function
+/// 0x0040, arguments 0xA2/0xA3 lower, 0xB2/0xB3 upper; -1 = not reported).
+/// Unlike setback_allowed, a limit the unit did not report bounds nothing:
+/// not every controller sends them, and the setpoint was writable before
+/// they were read.
+inline bool setpoint_allowed(int celsius, int lower, int upper) {
+  return (lower < 0 || celsius >= lower) && (upper < 0 || celsius <= upper);
+}
+
 /// Function id of a frame. Only call when frame.size() >= FRAME_HEADER_SIZE.
 inline uint16_t frame_function_id(const std::vector<uint8_t> &frame) {
   return static_cast<uint16_t>(frame[2] << 8 | frame[3]);

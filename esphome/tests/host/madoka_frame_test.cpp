@@ -13,6 +13,7 @@
 #include <vector>
 
 using esphome::madoka_base::decode_flag;
+using esphome::madoka_base::decode_limit;
 using esphome::madoka_base::decode_outdoor_temperature;
 using esphome::madoka_base::DEFROST_BIT;
 using esphome::madoka_base::encode_setpoint;
@@ -23,6 +24,7 @@ using esphome::madoka_base::FrameArgument;
 using esphome::madoka_base::FrameArgumentResult;
 using esphome::madoka_base::next_frame_argument;
 using esphome::madoka_base::SETBACK_BIT;
+using esphome::madoka_base::setpoint_allowed;
 
 static int failures = 0;
 
@@ -220,6 +222,30 @@ int main() {
     CHECK(!setback_allowed(12, -1, 15));
     CHECK(!setback_allowed(12, 10, -1));
     CHECK(!setback_allowed(12, 15, 10));
+  }
+
+  // Setpoint limits (function 0x0040): two bytes in 1/128 C; an empty argument
+  // or zero means the unit does not report the limit.
+  {
+    const uint8_t twenty[] = {0x0A, 0x00}, zero[] = {0x00, 0x00};
+    FrameArgument arg;
+    arg.value = twenty;
+    arg.len = 2;
+    CHECK(decode_limit(arg) == 20);
+    arg.value = zero;
+    CHECK(decode_limit(arg) == -1);
+    arg.len = 0;
+    CHECK(decode_limit(arg) == -1);
+  }
+  // A limit the unit does not report bounds nothing.
+  {
+    CHECK(setpoint_allowed(20, 20, 32));
+    CHECK(setpoint_allowed(32, 20, 32));
+    CHECK(!setpoint_allowed(19, 20, 32));
+    CHECK(!setpoint_allowed(33, 20, 32));
+    CHECK(setpoint_allowed(5, -1, 32));
+    CHECK(setpoint_allowed(40, 20, -1));
+    CHECK(setpoint_allowed(21, -1, -1));
   }
 
   if (failures != 0) {

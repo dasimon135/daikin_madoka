@@ -42,6 +42,7 @@ void MadokaBase::loop() {
     this->should_update_ = false;
     this->update();
   }
+  this->run_requests_();
 }
 
 void MadokaBase::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
@@ -115,6 +116,8 @@ void MadokaBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
       this->services_discovered_ = false;
       this->authenticated_ = false;
       this->notify_requested_ = false;
+      this->requests_.clear();
+      this->in_flight_.reset();
       this->current_temperature = NAN;
       this->on_disconnect_();
       this->publish_state();
@@ -216,6 +219,14 @@ void MadokaBase::dispatch_frame_(const std::vector<uint8_t> &msg) {
              format_hex_pretty_to(hex, msg.data(), msg.size()));
     return;
   }
+  if (this->in_flight_.has_value() && this->in_flight_->cmd == frame_function_id(msg)) {
+    if (this->in_flight_->sends > 1 || (this->in_flight_->cmd & WRITE_FUNCTION) != 0) {
+      ESP_LOGD(this->tag_(), "[%s] Function 0x%04X answered in %" PRIu32 " ms (attempt %u)",
+               this->parent_->address_str(), this->in_flight_->cmd, millis() - this->in_flight_since_,
+               this->in_flight_->sends);
+    }
+    this->in_flight_.reset();
+  }
   this->parse_cb_(msg);
 }
 
@@ -300,11 +311,76 @@ std::vector<uint8_t> MadokaBase::prepare_message_(uint16_t cmd, std::vector<uint
   return result;
 }
 
-void MadokaBase::query_(uint16_t cmd, std::vector<uint8_t> args, int t_d) {
-  std::vector<uint8_t> payload = this->prepare_message_(cmd, std::move(args));
-
+void MadokaBase::enqueue_(uint16_t cmd, std::vector<uint8_t> args) {
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
     return;
+  }
+  // Writes go ahead of the reads still waiting, so a poll never delays a
+  // command and always reads back what it left.
+  auto is_write = [](uint16_t id) { return (id & WRITE_FUNCTION) != 0; };
+  auto it = this->requests_.begin();
+  if (is_write(cmd)) {
+    while (it != this->requests_.end() && is_write(it->cmd)) {
+      ++it;
+    }
+  } else {
+    for (; it != this->requests_.end(); ++it) {
+      if (it->cmd == cmd) {
+        return;  // already going to be read
+      }
+    }
+  }
+  this->requests_.insert(it, Request{cmd, std::move(args), 0});
+}
+
+void MadokaBase::run_requests_() {
+  if (this->in_flight_.has_value()) {
+    if (millis() - this->in_flight_since_ < ANSWER_TIMEOUT_MS) {
+      return;
+    }
+    if (this->in_flight_->sends < REQUEST_MAX_SENDS) {
+      ESP_LOGD(this->tag_(), "[%s] No answer to function 0x%04X, sending it again (attempt %u)",
+               this->parent_->address_str(), this->in_flight_->cmd, this->in_flight_->sends + 1);
+      this->send_in_flight_();
+      return;
+    }
+    ESP_LOGW(this->tag_(), "[%s] No answer to function 0x%04X after %u attempts", this->parent_->address_str(),
+             this->in_flight_->cmd, this->in_flight_->sends);
+    this->in_flight_.reset();
+  }
+  if (this->requests_.empty()) {
+    return;
+  }
+  this->in_flight_ = std::move(this->requests_.front());
+  this->requests_.pop_front();
+  this->send_in_flight_();
+}
+
+void MadokaBase::send_in_flight_() {
+  this->in_flight_->sends++;
+  this->in_flight_since_ = millis();
+  this->send_message_(this->in_flight_->cmd, this->in_flight_->args);
+}
+
+void MadokaBase::query_(uint16_t cmd, std::vector<uint8_t> args, int t_d) {
+  if (this->one_request_at_a_time_()) {
+    this->enqueue_(cmd, std::move(args));
+    return;
+  }
+  if (!this->send_message_(cmd, args)) {
+    return;
+  }
+  // Blocking, and known to be: it stalls the main loop for the sum of these
+  // delays on every poll. Only the VAM still takes this path: neither CI nor
+  // any hardware here can exercise one, so it is left as it was -- see #61.
+  esphome::delay(t_d);
+}
+
+bool MadokaBase::send_message_(uint16_t cmd, const std::vector<uint8_t> &args) {
+  std::vector<uint8_t> payload = this->prepare_message_(cmd, args);
+
+  if (this->node_state != espbt::ClientState::ESTABLISHED) {
+    return false;
   }
   std::vector<std::vector<uint8_t>> chunks = this->split_payload_(payload);
 
@@ -321,15 +397,10 @@ void MadokaBase::query_(uint16_t cmd, std::vector<uint8_t> args, int t_d) {
     }
     if (status) {
       ESP_LOGE(this->tag_(), "[%s] Command could not be sent, last status=%d", this->parent_->address_str(), status);
-      return;
+      return false;
     }
   }
-  // Blocking, and known to be: it stalls the main loop for the sum of these
-  // delays on every poll. Removing it means pacing the writes from loop()
-  // instead, which changes when responses arrive, and neither CI nor any
-  // hardware here can exercise a VAM. Left as it was until it can be measured
-  // on a device -- see issue #61.
-  esphome::delay(t_d);
+  return true;
 }
 
 }  // namespace madoka_base

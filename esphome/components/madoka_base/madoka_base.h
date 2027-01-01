@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <vector>
 #include <queue>
@@ -26,6 +27,12 @@ namespace madoka_base {
 
 static const uint8_t MAX_CHUNK_SIZE = 20;
 static const uint8_t BLE_SEND_MAX_RETRIES = 5;
+// Set in the function id of a write (0x4030 writes what 0x0030 reads).
+static const uint16_t WRITE_FUNCTION = 0x4000;
+// With one_request_at_a_time_(): how long an answer may take, and how many
+// times a request is sent before it is given up.
+static const uint32_t ANSWER_TIMEOUT_MS = 500;
+static const uint8_t REQUEST_MAX_SENDS = 3;
 
 // Commands every BRC1H answers, whatever the appliance behind it. The ones
 // that only make sense for one appliance (setpoint, fan speed, ventilation)
@@ -40,6 +47,12 @@ static const uint16_t CMD_GET_VERSION = 0x0130;
 static const uint16_t CMD_GET_EYE_BRIGHTNESS = 0x0302;
 static const uint16_t CMD_RESET_FILTER = 0x4220;
 static const uint16_t CMD_SET_EYE_BRIGHTNESS = 0x4302;
+
+struct Request {
+  uint16_t cmd;
+  std::vector<uint8_t> args;
+  uint8_t sends;
+};
 
 struct Status {
   bool status;
@@ -81,6 +94,9 @@ class MadokaBase : public climate::Climate, public esphome::ble_client::BLEClien
   bool authenticated_ = false;
   bool notify_requested_ = false;
   Status cur_status_;
+  std::deque<Request> requests_{};
+  optional<Request> in_flight_{};
+  uint32_t in_flight_since_{0};
   binary_sensor::BinarySensor *clean_filter_binary_sensor_{nullptr};
   text_sensor::TextSensor *firmware_version_text_sensor_{nullptr};
   number::Number *eye_brightness_number_{nullptr};
@@ -88,7 +104,18 @@ class MadokaBase : public climate::Climate, public esphome::ble_client::BLEClien
 
   std::vector<std::vector<uint8_t>> split_payload_(std::vector<uint8_t> msg);
   std::vector<uint8_t> prepare_message_(uint16_t cmd, std::vector<uint8_t> args);
+  /// Send a request, or queue it when the component sends one at a time.
   void query_(uint16_t cmd, std::vector<uint8_t> args, int t_d);
+  bool send_message_(uint16_t cmd, const std::vector<uint8_t> &args);
+  /// Whether requests wait for the previous answer instead of leaving at a
+  /// fixed pace. The thermostat answers every request, writes included, with
+  /// the same function id, but skips some of those sent back to back: nothing
+  /// says so, and the value on record then stays the old one.
+  virtual bool one_request_at_a_time_() const { return false; }
+  void enqueue_(uint16_t cmd, std::vector<uint8_t> args);
+  /// Send the next request once the current one is answered or given up.
+  void run_requests_();
+  void send_in_flight_();
   void process_incoming_chunk_(std::vector<uint8_t> chk);
   /// Hand a reassembled frame to parse_cb_, or drop it if it is too short to
   /// carry a function id.
